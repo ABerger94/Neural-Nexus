@@ -42,8 +42,8 @@ export default function App() {
   const [graphType,setGraphType] = useState("all");
   const [focusId,setFocusId] = useState<string|null>(null);
 
-  const loadMemories = useCallback(async (q = "") => {
-    const response = await fetch(`${API}/api/memories?q=${encodeURIComponent(q)}`);
+  const loadMemories = useCallback(async (q = "", signal?: AbortSignal) => {
+    const response = await fetch(`${API}/api/memories?q=${encodeURIComponent(q)}`, { signal });
     if (!response.ok) throw new Error("Unable to load memories");
     const data = await response.json();
     setMemories(data.memories ?? []);
@@ -62,10 +62,11 @@ export default function App() {
       setConnected(false); setNotice("Backend unavailable — start the API with npm run dev");
     } finally { setLoading(false); }
   },[query]);
-  useEffect(() => { void refresh(); },[refresh]);
+  useEffect(() => { void refresh(); },[]);
   useEffect(() => {
-    const timer = window.setTimeout(() => { void loadMemories(query).catch(()=>setConnected(false)); },280);
-    return () => window.clearTimeout(timer);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => { void loadMemories(query,controller.signal).catch(error=>{if(error?.name!=="AbortError")setConnected(false);}); },280);
+    return () => { window.clearTimeout(timer); controller.abort(); };
   },[query,loadMemories]);
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
