@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Graph, Memory } from "../types";
 import { typeColor } from "../types";
-export default function MemoryDrawer({ memory, memories, graph, onClose, onSave, onDelete, onConnect, onReviewAmendment, onRevert, onMerge, onShare }: {
+export default function MemoryDrawer({ memory, memories, graph, onClose, onSave, onDelete, onConnect, onReviewAmendment, onRevert, onMerge, onShare, onRestore }: {
   memory: Memory | null; memories: Memory[]; graph: Graph; onClose: () => void;
   onSave: (id:string, title:string, content:string) => Promise<void>; onDelete: (id:string) => Promise<void>;
   onConnect: (sourceId:string,targetId:string,label:string) => Promise<void>;
@@ -9,6 +9,7 @@ export default function MemoryDrawer({ memory, memories, graph, onClose, onSave,
   onRevert: (memoryId:string,versionId:string) => Promise<void>;
   onMerge: (primaryId:string,duplicateId:string) => Promise<void>;
   onShare: (memoryId:string,shared:boolean) => Promise<void>;
+  onRestore: (memoryId:string) => Promise<void>;
 }) {
   const [editing,setEditing]=useState(false),[title,setTitle]=useState(""),[content,setContent]=useState("");
   const [search,setSearch]=useState(""),[target,setTarget]=useState<Memory|null>(null),[label,setLabel]=useState("related to"),[saving,setSaving]=useState(false);
@@ -27,7 +28,7 @@ export default function MemoryDrawer({ memory, memories, graph, onClose, onSave,
       <div className="drawer-content"><div className="drawer-type" style={{color:typeColor(memory.type)}}>{memory.type.toUpperCase()} <span>·</span> {memory.status}</div><h2>{memory.title}</h2><p className="drawer-body">{memory.content}</p><div className="tag-row">{memory.tags.map(t=><span className="tag" key={t}>{t}</span>)}</div>
         <div className="detail-facts"><div><small>AGENT</small><b>{memory.agentId || "local"}</b></div><div><small>CONFIDENCE</small><b>{memory.confidence == null ? "Not scored" : `${Math.round(memory.confidence*100)}%`}</b></div><div><small>UPDATED</small><b>{memory.updatedAt ? new Date(memory.updatedAt).toLocaleString() : "Unknown"}</b></div></div>
         <section className="connect-section"><span className="eyebrow">EXPLORE CONNECTIONS</span><div className="connect-search"><input value={search} onChange={e=>{setSearch(e.target.value);setTarget(null);}} placeholder="Find another memory…" />{matches.length>0&&search&&!target&&<div className="connect-menu">{matches.map(m=><button key={m.id} onClick={()=>setTarget(m)}>{m.title}</button>)}</div>}</div>{target&&<div className="connect-confirm"><p>Connect to <b>{target.title}</b></p><input value={label} onChange={e=>setLabel(e.target.value)} aria-label="Relationship label"/><button className="button-primary" onClick={async()=>{await onConnect(memory.id,target.id,label);setTarget(null);setSearch("");}}>Create connection</button></div>}</section>
-        <div className="drawer-actions"><button className="button-secondary" disabled={sharing} onClick={async()=>{setSharing(true);try{await onShare(memory.id,memory.metadata?.shared!==true);}finally{setSharing(false);}}}>{sharing?"Updating…":memory.metadata?.shared===true?"Shared with agents · Make private":"Share with connected agents"}</button></div>
+        {memory.status!=="archived"&&<div className="drawer-actions"><button className="button-secondary" disabled={sharing} onClick={async()=>{setSharing(true);try{await onShare(memory.id,memory.metadata?.shared!==true);}finally{setSharing(false);}}}>{sharing?"Updating…":memory.metadata?.shared===true?"Shared with agents · Make private":"Share with connected agents"}</button></div>}
         <section className="connect-section governance-section"><span className="eyebrow">MEMORY GOVERNANCE</span>
           <div className="detail-facts"><div><small>VERSION HISTORY</small><b>{versions.length} saved versions</b></div><div><small>PENDING AMENDMENTS</small><b>{amendments.length}</b></div><div><small>SOURCE RECORDS</small><b>{sources.length}</b></div></div>
           {conflicts.length>0&&<div className="caveat"><b>{conflicts.length} unresolved amendment conflict(s).</b> Competing agent proposals overlap. Review the proposed changes and resolve them before approving a stale amendment.</div>}
@@ -36,7 +37,7 @@ export default function MemoryDrawer({ memory, memories, graph, onClose, onSave,
           <div className="governance-list"><b>Source attribution</b>{sources.map(s=><article className="candidate-row" key={s.id}><div><b>{s.sourceLabel}</b><small>Original agent: {s.sourceAgent} · Added by {s.addedBy}</small></div></article>)}</div>
           <div className="connect-confirm"><b>Merge duplicate into this memory</b><select value={mergeTarget} onChange={e=>setMergeTarget(e.target.value)}><option value="">Choose a duplicate memory…</option>{memories.filter(m=>m.id!==memory.id&&m.status!=="archived").map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select><button className="button-secondary" disabled={!mergeTarget} onClick={()=>{if(window.confirm("Merge this memory into the current record? The duplicate will be archived and its source retained."))void onMerge(memory.id,mergeTarget).then(()=>{setMergeTarget("");void loadGovernance(memory.id);});}}>Merge selected memory</button></div>
         </section>
-        <div className="drawer-actions"><button className="button-primary" onClick={()=>setEditing(true)}>Edit memory</button><button className="button-danger" onClick={()=>void onDelete(memory.id)}>Delete</button></div>
+        <div className="drawer-actions">{memory.status==="archived"?<button className="button-primary" onClick={()=>void onRestore(memory.id)}>Restore memory</button>:<><button className="button-primary" onClick={()=>setEditing(true)}>Edit memory</button><button className="button-danger" onClick={()=>void onDelete(memory.id)}>Archive</button></>}</div>
       </div>}
     </aside>
   </div>;
