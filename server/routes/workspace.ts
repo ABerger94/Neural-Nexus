@@ -3,6 +3,7 @@ import {randomUUID,timingSafeEqual} from "node:crypto";
 import {z} from "zod";
 import {db} from "../db.js";
 import {aiConfigured,chatConfigured,activeEmbedding,embedMemory,embedTexts,cosine,chatJson,providerDiagnostics} from "../ai.js";
+import {registerEntityRoutes,resolveOrCreateEntity,linkMemoryEntity} from "../entities.js";
 type Req=FastifyRequest & {agentId?:string};
 const parse=<T,>(s:string,f:T):T=>{try{return JSON.parse(s) as T}catch{return f}};
 const present=(r:any)=>({id:r.id,type:r.type,title:r.title,content:r.content,tags:parse<string[]>(r.tags_json,[]),source:r.source,agentId:r.agent_id,externalId:r.external_id,confidence:r.confidence,metadata:parse<Record<string,unknown>>(r.metadata_json,{}),status:r.status??"active",createdAt:r.created_at,updatedAt:r.updated_at});
@@ -50,7 +51,7 @@ async function hybridSearch(agent:string,query:string,limit:number){
  const results=reranked.slice(0,limit);
  return {mode:semantic.length?(lexical.length?"hybrid":"semantic"):"keyword",results:results.map(x=>({...present(x.row),relevance:Number(x.rerankScore.toFixed(5)),fusionScore:Number(x.score.toFixed(5)),keywordRank:x.keywordRank,semanticScore:x.semanticScore===null?null:Number(x.semanticScore.toFixed(4)),termCoverage:Number(x.coverage.toFixed(3))}))};
 }
-const EXTRACT_PROMPT="Extract durable facts, preferences, decisions, entities and project context from the text. Ignore transient chatter. Do not invent facts; preserve uncertainty.\nReturn JSON in exactly this shape: {\"memories\":[{\"type\":\"fact|preference|decision|project|person|procedure|event|goal|observation|outcome|correction\",\"title\":\"short descriptive title\",\"content\":\"the full fact in one or two sentences\",\"tags\":[\"topic\"],\"confidence\":0.0}],\"relationships\":[{\"from\":0,\"to\":1,\"label\":\"short relationship label\",\"confidence\":0.0}]}\nIn relationships, from and to are zero-based indexes into the memories array you returned. Only link memories that are genuinely related.";
+const EXTRACT_PROMPT="Extract durable facts, preferences, decisions, entities and project context from the text. Ignore transient chatter. Do not invent facts; preserve uncertainty.\\nReturn JSON with memories:[{type,title,content,tags,confidence}], relationships:[{from,to,label,confidence}], entities:[{name,type,description,aliases}], and mentions:[{memoryIndex,entityIndex,mention,role,confidence}]. Entity types should be person, organization, project, product, technology, place, event, concept, or other. Use canonical entity names consistently; put nicknames and alternate spellings in aliases. Each mention must reference a valid zero-based memoryIndex and entityIndex. Only extract entities explicitly supported by the source and only link a mention to the memory that supports it. Do not infer relationships between entities.";
 type ExtractedMemory={type:string,title:string,content:string,tags:string[],confidence:number};
 type ExtractedRelationship={from:number,to:number,label:string,confidence:number};
 type ExtractedEntity={name:string,type:string,description?:string,aliases:string[],confidence:number};
@@ -189,7 +190,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
   if(!job)return reply.code(404).send({error:"not_found"});
   if(job.status==="approved")return {ok:true,alreadyApproved:true,created:0};
   if(job.status!=="review")return reply.code(409).send({error:"invalid_state",status:job.status});
-  const result=JSON.parse(job.result_json??"{}") as {memories:any[],relationships:any[]};
+  const result=JSON.parse(job.result_json??"{}") as {memories:any[],relationships:any[],entities?:any[],mentions?:any[]};
   const candidateSchema=z.object({sourceIndex:z.number().int().min(0).max(199),type:z.string().min(1).max(60),title:z.string().trim().min(1).max(300),content:z.string().trim().min(1).max(50000),tags:z.array(z.string().max(80)).max(40),confidence:z.number().min(0).max(1)});
   const body=z.object({candidates:z.array(candidateSchema).max(200)}).optional().safeParse(req.body??{});
   if(!body.success)return reply.code(400).send({error:"validation_error",details:body.error.flatten()});
