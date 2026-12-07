@@ -32,6 +32,7 @@ function normalizeExtraction(raw:any):{memories:ExtractedMemory[],relationships:
  const clamp=(v:unknown)=>{const n=Number(v);return Number.isFinite(n)?Math.max(0,Math.min(1,n)):0.5};
  const memories:ExtractedMemory[]=[];
  for(const m of (Array.isArray(raw?.memories)?raw.memories:[])){
+  if(memories.length>=200)break;
   const content=String(m?.content??"").trim();if(!content)continue;
   const title=(String(m?.title??"").trim()||content.split(/(?<=[.!?])\s/)[0]).slice(0,300);
   const tags=Array.isArray(m?.tags)?m.tags.map((t:unknown)=>String(t).slice(0,80)).filter(Boolean).slice(0,40):[];
