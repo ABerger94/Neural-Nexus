@@ -378,3 +378,58 @@ test("extraction falls back from OpenRouter to Gemini and persists review candid
     else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousWorkspaceFlag;
   }
 });
+
+
+test("extraction review saves only selected edited candidates and keeps relationship indexes stable", async () => {
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  try {
+    const jobId = "test-job-selective-review";
+    const result = {
+      memories: [
+        { type: "fact", title: "Candidate to exclude", content: "This candidate should not be saved.", tags: [], confidence: 0.8 },
+        { type: "decision", title: "Original decision title", content: "Original decision content.", tags: ["original"], confidence: 0.9 }
+      ],
+      relationships: [{ from: 0, to: 1, label: "related to", confidence: 0.85 }]
+    };
+    const now = new Date().toISOString();
+    db.prepare("INSERT INTO extraction_jobs(id,source_agent,source_ref,input_text,status,result_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(jobId, "manual", null, "source text for selective review", "review", JSON.stringify(result), now, now);
+    const response = await app.inject({
+      method: "POST", url: `/api/extract/${jobId}/approve`,
+      payload: { candidates: [{ sourceIndex: 1, type: "decision", title: "Edited approved title", content: "Edited content approved by the user.", tags: ["edited", "approved"], confidence: 0.95 }] }
+    });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().created, 1);
+    assert.equal(response.json().rejected, 1);
+    assert.equal(response.json().relationships, 0);
+    const saved = db.prepare("SELECT title,content,tags_json FROM memories WHERE title=?").get("Edited approved title") as any;
+    assert.ok(saved);
+    assert.equal(saved.content, "Edited content approved by the user.");
+    assert.deepEqual(JSON.parse(saved.tags_json), ["edited", "approved"]);
+    assert.equal((db.prepare("SELECT COUNT(*) n FROM memories WHERE title=?").get("Candidate to exclude") as any).n, 0);
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
+
+test("an extraction review job can be rejected without saving candidates", async () => {
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  try {
+    const jobId = "test-job-reject-review";
+    const result = { memories: [{ type: "fact", title: "Rejected candidate", content: "This must never become a memory.", tags: [], confidence: 0.9 }], relationships: [] };
+    const now = new Date().toISOString();
+    db.prepare("INSERT INTO extraction_jobs(id,source_agent,source_ref,input_text,status,result_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(jobId, "manual", null, "source text for rejection", "review", JSON.stringify(result), now, now);
+    const response = await app.inject({ method: "POST", url: `/api/extract/${jobId}/reject` });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.json().rejected, true);
+    assert.equal((db.prepare("SELECT status FROM extraction_jobs WHERE id=?").get(jobId) as any).status, "rejected");
+    assert.equal((db.prepare("SELECT COUNT(*) n FROM memories WHERE title=?").get("Rejected candidate") as any).n, 0);
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
