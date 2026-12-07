@@ -1,47 +1,236 @@
-import {useCallback,useEffect,useMemo,useState} from "react";
-import type {FormEvent} from "react";
-import {ReactFlow,Background,Controls,MarkerType, type Edge,type Node} from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
+import { ReactFlow, Background, Controls, MiniMap, MarkerType, type Edge, type Node } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-type Memory={id:string,title:string,content:string,type:string,tags:string[],source:string,agentId:string,status:string,updatedAt:string,confidence?:number};
-type Graph={nodes:{id:string,title:string,type:string,source:string}[],edges:{id:string,source:string,target:string,label:string,status:string}[]};
-const API="";
-const palette:Record<string,string>={fact:"#4fc8e8",decision:"#8c9bff",preference:"#b38cff",event:"#f09b76",person:"#e5a7cf",project:"#65d6bd",goal:"#e9bd68"};
-const typeColor=(t:string)=>palette[t]??"#6b7a96";
-export default function App(){
- const [memories,setMemories]=useState<Memory[]>([]),[query,setQuery]=useState(""),[tab,setTab]=useState("Memories"),[selected,setSelected]=useState<Memory|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[graph,setGraph]=useState<Graph>({nodes:[],edges:[]}),[stats,setStats]=useState<any>({});
- const [focusId,setFocusId]=useState<string|null>(null);
- const [graphQuery,setGraphQuery]=useState(""),[typeFilter,setTypeFilter]=useState<string|null>(null);
- const [connectQuery,setConnectQuery]=useState(""),[connectTarget,setConnectTarget]=useState<{id:string,title:string,type:string}|null>(null),[connectLabel,setConnectLabel]=useState("related to"),[connectMsg,setConnectMsg]=useState("");
- const [linkMode,setLinkMode]=useState(false),[linkFrom,setLinkFrom]=useState<string|null>(null);
- useEffect(()=>{setConnectQuery("");setConnectTarget(null);setConnectLabel("related to");setConnectMsg("");},[selected?.id]);
- const [pairEdge,setPairEdge]=useState<{id:string,source:string,target:string,label:string,status:string}|null>(null),[pairMems,setPairMems]=useState<(Memory|null)[]>([null,null]);
- const [title,setTitle]=useState(""),[content,setContent]=useState(""),[tags,setTags]=useState(""),[editing,setEditing]=useState(false),[editTitle,setEditTitle]=useState(""),[editContent,setEditContent]=useState("");
- const [extractText,setExtractText]=useState(""),[extraction,setExtraction]=useState<any>(null),[question,setQuestion]=useState(""),[answer,setAnswer]=useState<any>(null);
- const load=useCallback(async(q=query)=>{try{const r=await fetch(`${API}/api/memories?q=${encodeURIComponent(q)}`);const d=await r.json();setMemories(d.memories??[]);setNotice("Local knowledge store connected");}catch{setNotice("Backend unavailable — run npm run dev");}},[query]);
- const refresh=useCallback(async()=>{await load();try{const [g,s]=await Promise.all([fetch("/api/graph").then(r=>r.json()),fetch("/api/stats").then(r=>r.json())]);setGraph(g);setStats(s);}catch{}},[load]);
- useEffect(()=>{void refresh()},[refresh]);
- const related=useMemo(()=>{if(!focusId)return null;const ids=new Set<string>([focusId]);for(const e of graph.edges){if(e.source===focusId)ids.add(e.target);if(e.target===focusId)ids.add(e.source);}return ids;},[graph,focusId]);
- const matchIds=useMemo(()=>{const q=graphQuery.trim().toLowerCase();if(!q&&!typeFilter)return null;const ids=new Set<string>();for(const n of graph.nodes){if(typeFilter&&n.type!==typeFilter)continue;if(!q){ids.add(n.id);continue;}const m=memories.find(x=>x.id===n.id);const hay=(n.title+" "+n.type+" "+(m?m.content+" "+m.tags.join(" "):"")).toLowerCase();if(hay.includes(q))ids.add(n.id);}return ids;},[graph,graphQuery,typeFilter,memories]);
- const nodes=useMemo<Node[]>(()=>graph.nodes.map((n,i)=>{const c=typeColor(n.type),inFocus=!related||related.has(n.id),inMatch=!matchIds||matchIds.has(n.id),lit=inFocus&&inMatch,isFocus=n.id===focusId,glow=isFocus||n.id===linkFrom||(!focusId&&!!matchIds&&matchIds.has(n.id));return {id:n.id,position:{x:(i%5)*220+40,y:Math.floor(i/5)*150+40},data:{label:n.title},style:{background:"#132536",color:"#e7f3fa",border:`${isFocus||n.id===linkFrom?3:2}px solid ${c}`,borderRadius:12,padding:12,width:180,fontSize:12,opacity:lit?1:0.15,boxShadow:glow?`0 0 16px ${c}`:undefined}};}),[graph,related,focusId,matchIds,linkFrom]);
- const edges=useMemo<Edge[]>(()=>graph.edges.map(e=>{const fLit=!focusId||e.source===focusId||e.target===focusId,mLit=!matchIds||(matchIds.has(e.source)&&matchIds.has(e.target)),lit=fLit&&mLit;return {id:e.id,source:e.source,target:e.target,label:e.label,markerEnd:{type:MarkerType.ArrowClosed},animated:!!focusId&&lit,style:{stroke:lit&&focusId?"#e7f3fa":"#4d9bb0",strokeWidth:lit&&focusId?2.5:1,opacity:lit?1:0.06},labelStyle:{fill:"#9fb9c9",fontSize:10,opacity:lit?1:0.06}};}),[graph,focusId,matchIds]);
- async function fetchMemory(id:string):Promise<Memory|null>{const m=memories.find(x=>x.id===id);if(m)return m;try{const r=await fetch(`/api/memories/${id}`);if(r.ok)return await r.json() as Memory;}catch{}return null;}
- async function openPair(edge:{id:string,source:string,target:string,label:string,status:string}){setPairEdge(edge);setPairMems([null,null]);const [a,b]=await Promise.all([fetchMemory(edge.source),fetchMemory(edge.target)]);setPairMems([a,b]);}
- async function openDetails(id:string){const m=memories.find(x=>x.id===id);if(m){setSelected(m);return;}try{const r=await fetch(`/api/memories/${id}`);if(r.ok)setSelected(await r.json());}catch{}}
- async function capture(e:FormEvent){e.preventDefault();setBusy(true);try{const r=await fetch("/api/memories",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title,content,tags:tags.split(",").map(x=>x.trim()).filter(Boolean),source:"manual",metadata:{capturedIn:"Neural Nexus"}})});if(!r.ok)throw new Error("Capture failed");setTitle("");setContent("");setTags("");setNotice("Memory captured");await refresh();setTab("Memories");}catch(e){setNotice(String(e))}finally{setBusy(false)}}
- async function extract(){setBusy(true);try{const r=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:extractText,source:"manual"})});const d=await r.json();if(!r.ok)throw new Error(d.message??"Extraction failed");setExtraction(d);setNotice("Review extracted memories before saving");}catch(e){setNotice(String(e))}finally{setBusy(false)}}
- async function approve(){if(!extraction)return;await fetch(`/api/extract/${extraction.jobId}/approve`,{method:"POST"});setExtraction(null);setExtractText("");await refresh();setNotice("Approved extracted memories saved");}
- async function ask(){setBusy(true);try{const r=await fetch("/api/answer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:question})});const d=await r.json();if(!r.ok)throw new Error(d.message??"Reasoning unavailable");setAnswer(d);}catch(e){setNotice(String(e))}finally{setBusy(false)}}
- async function saveEdit(){if(!selected)return;const r=await fetch(`/api/memories/${selected.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:editTitle,content:editContent})});if(!r.ok){setNotice("Unable to update memory");return;}setEditing(false);setSelected(null);await refresh();setNotice("Memory updated");}
- async function connectMemories(sourceId:string,targetId:string,label:string){const r=await fetch("/api/relationships",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sourceId,targetId,label:label.trim()||"related to"})});if(!r.ok)throw new Error("connect_failed");await refresh();}
- async function reviewEdge(id:string,status:"accepted"|"rejected"){const r=await fetch(`/api/relationships/${id}/review`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status})});if(r.ok)await refresh();}
- async function remove(id:string){if(!confirm("Permanently delete this memory?"))return;await fetch(`/api/memories/${id}`,{method:"DELETE"});setSelected(null);await refresh();}
- return <div className="app"><aside className="sidebar"><div className="brand"><div className="logo">N</div><div><b>NEURAL NEXUS</b><small>COGNITIVE WORKSPACE</small></div></div><div className="nav-caption">YOUR KNOWLEDGE</div>{["Memories","Capture","Extract","Knowledge Graph","Ask Nexus","Agents"].map((x)=><button className={tab===x?"nav active":"nav"} onClick={()=>setTab(x)} key={x}>{x==="Memories"?"◈":x==="Capture"?"＋":x==="Extract"?"✧":x==="Knowledge Graph"?"⌘":x==="Ask Nexus"?"◎":"⇄"}<span>{x}</span></button>)}<div className="side-foot"><i/> Local database<br/><small>{notice}</small></div></aside><main className="main"><header className="top"><div><small>PERSONAL COGNITIVE SYSTEM</small><h1>{tab}</h1></div><div className="status"><i/>{notice||"Connecting"}</div></header><section className="stats"><div><small>MEMORIES</small><b>{stats.memories??memories.length}</b></div><div><small>CONNECTIONS</small><b>{stats.relationships??graph.edges.length}</b></div><div><small>EMBEDDED</small><b>{stats.embedded??0}</b></div><div><small>AI ENGINE</small><b className="ai">{stats.aiConfigured?"ONLINE":"NOT CONFIGURED"}</b></div></section>
- {tab==="Memories"&&<><div className="toolbar"><div><small>MEMORY INDEX</small><h2>Everything worth remembering</h2></div><input placeholder="Search memories..." value={query} onChange={e=>{setQuery(e.target.value);void load(e.target.value)}}/></div><div className="cards">{memories.map(m=><button className="memory" key={m.id} onClick={()=>setSelected(m)}><small>{m.type.toUpperCase()} · {m.source}</small><h3>{m.title}</h3><p>{m.content}</p><div className="tags">{m.tags.map(t=><span key={t}>{t}</span>)}</div><footer>{new Date(m.updatedAt).toLocaleDateString()} <span>{m.status}</span></footer></button>)}{!memories.length&&<div className="empty"><h2>Your second brain is ready.</h2><p>Capture a memory, connect an agent, or extract knowledge from a conversation.</p><button onClick={()=>setTab("Capture")}>Capture your first memory</button></div>}</div></>}
- {tab==="Capture"&&<section className="panel"><small>MANUAL MEMORY CAPTURE</small><h2>Save something worth keeping.</h2><form onSubmit={capture}><label>Title<input required value={title} onChange={e=>setTitle(e.target.value)} placeholder="A useful decision, fact, idea..." /></label><label>Memory<textarea required rows={7} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write the context. Preserve nuance and details." /></label><label>Tags<input value={tags} onChange={e=>setTags(e.target.value)} placeholder="project, preference, idea (comma separated)" /></label><button disabled={busy}>Save memory</button></form></section>}
- {tab==="Extract"&&<section className="panel"><small>AI-ASSISTED INGESTION</small><h2>Turn conversations into durable knowledge.</h2><p>Paste a conversation or notes. AI proposes facts and links; nothing is stored until you approve it.</p><textarea rows={10} value={extractText} onChange={e=>setExtractText(e.target.value)} placeholder="Paste conversation, meeting notes, or agent context..." /><button disabled={busy||extractText.length<20} onClick={()=>void extract()}>Extract candidate memories</button>{extraction&&<div className="review"><h3>Review {extraction.memories?.length??0} proposed memories</h3>{extraction.memories?.map((m:any,i:number)=><article key={i}><b>{m.title}</b><p>{m.content}</p><small>{m.type} · confidence {m.confidence}</small></article>)}<button onClick={()=>void approve()}>Approve and save all</button></div>}</section>}
- {tab==="Knowledge Graph"&&<section className="graph-panel"><div className="graph-head"><div><small>RELATIONSHIP MAP</small><h2>How your knowledge connects</h2></div><span className="graph-head-actions"><button className={linkMode?"link-btn on":"link-btn"} onClick={()=>{setLinkMode(!linkMode);setLinkFrom(null);}}>{linkMode?"Exit link mode":"Link memories"}</button>{graph.nodes.length} nodes · {graph.edges.length} links</span></div><div className="legend">{[...new Set(graph.nodes.map(n=>n.type))].map(t=><span key={t} className={typeFilter===t?"on":typeFilter?"off":""} onClick={()=>setTypeFilter(typeFilter===t?null:t)} title="Filter by type"><i style={{background:typeColor(t)}}/>{t}</span>)}<input className="graph-search" value={graphQuery} onChange={e=>setGraphQuery(e.target.value)} placeholder="Search memories, content, tags…"/>{focusId&&<><b className="focus-title">{graph.nodes.find(n=>n.id===focusId)?.title}</b><button onClick={()=>void openDetails(focusId)}>View details</button><button onClick={()=>setFocusId(null)}>Clear highlight</button></>}</div>{linkMode&&<div className="link-hint">{linkFrom?<>Linking from <b>{graph.nodes.find(n=>n.id===linkFrom)?.title}</b> — click the memory to connect it to. Click the same one again to cancel.</>:"Link mode: click a memory, then click another to connect them. Connections chain — each target becomes the next starting point."}</div>}{matchIds&&<div className="match-row"><span>{matchIds.size} match{matchIds.size===1?"":"es"}</span>{graph.nodes.filter(n=>matchIds.has(n.id)).slice(0,8).map(n=><button key={n.id} onClick={()=>setFocusId(n.id)}>{n.title}</button>)}{matchIds.size>8&&<span>+{matchIds.size-8} more</span>}{matchIds.size===0&&<span>No memories match</span>}</div>}<div className="graph"><ReactFlow nodes={nodes} edges={edges} fitView onEdgeClick={(_,e)=>{const ge=graph.edges.find(x=>x.id===e.id);if(ge)void openPair(ge);}} onNodeClick={(_,n)=>{if(linkMode){if(!linkFrom)setLinkFrom(n.id);else if(linkFrom===n.id)setLinkFrom(null);else{const from=linkFrom;void connectMemories(from,n.id,"related to").then(()=>setLinkFrom(n.id)).catch(()=>setLinkFrom(null));}return;}setFocusId(n.id);}} onPaneClick={()=>{if(linkMode){setLinkFrom(null);return;}setFocusId(null);}}><Background color="#263e50" gap={22}/><Controls/></ReactFlow></div><div className="suggestions"><h3>Suggested connections awaiting review</h3>{graph.edges.filter(e=>e.status==="suggested").map(e=><div className="suggestion" key={e.id}><span onClick={()=>void openPair(e)} title="Review this connection">{graph.nodes.find(n=>n.id===e.source)?.title} <b>→ {e.label} →</b> {graph.nodes.find(n=>n.id===e.target)?.title}</span><button onClick={()=>void reviewEdge(e.id,"accepted")}>Accept</button><button className="reject" onClick={()=>void reviewEdge(e.id,"rejected")}>Reject</button></div>)}{!graph.edges.some(e=>e.status==="suggested")&&<p>No suggested relationships pending review.</p>}</div></section>}
- {tab==="Ask Nexus"&&<section className="panel"><small>CONTEXTUAL REASONING</small><h2>Ask your accumulated knowledge.</h2><p>Answers are grounded in stored memories and return source references. AI must be configured on the backend.</p><textarea rows={3} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="What have I decided about...?"/><button disabled={busy||!question.trim()} onClick={()=>void ask()}>Ask Neural Nexus</button>{answer&&<div className="answer"><h3>Response</h3><p>{answer.answer}</p>{answer.caveats?.map((c:string)=><small key={c}>Note: {c}</small>)}<h4>Sources</h4>{answer.sources?.map((s:any)=><button className="source" key={s.id} onClick={()=>{setTab("Memories");setQuery(s.title);void load(s.title)}}>{s.title}</button>)}</div>}</section>}
- {tab==="Agents"&&<section className="panel"><small>CONNECTED AGENTS</small><h2>Shared memory API</h2><p>Agent authentication is server-side. Create a unique 32+ character secret per agent in AGENT_API_KEYS, then send it as a Bearer token.</p><pre>POST /api/v1/memories{"\n"}POST /api/v1/memories/batch{"\n"}POST /api/v1/recall{"\n"}POST /api/v1/recall/answer{"\n"}POST /api/v1/relationships</pre><h3>Registered activity</h3>{stats.agents?.map((a:any)=><article className="agent" key={a.id}><b>{a.id}</b><span>{a.memoryCount} memories</span></article>)}</section>}
- {pairEdge&&<div className="shade" onClick={()=>setPairEdge(null)}><article className="detail wide" onClick={e=>e.stopPropagation()}><button className="x" onClick={()=>setPairEdge(null)}>×</button><small>CONNECTION · {pairEdge.status.toUpperCase()}</small><h2 className="pair-title">{graph.nodes.find(n=>n.id===pairEdge.source)?.title} <span className="rel-label">→ {pairEdge.label} →</span> {graph.nodes.find(n=>n.id===pairEdge.target)?.title}</h2><div className="pair">{pairMems.map((m,i)=><div className="pair-card" key={i}>{m?<><span className="type-pill" style={{color:typeColor(m.type)}}>{m.type.toUpperCase()}</span><h3>{m.title}</h3><p>{m.content}</p>{m.tags.length>0&&<div className="tags">{m.tags.map(t=><span key={t}>{t}</span>)}</div>}<small>{new Date(m.updatedAt).toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})}</small></>:<p>Loading memory…</p>}</div>)}</div>{pairEdge.status==="suggested"&&<div className="pair-actions"><button onClick={()=>{void reviewEdge(pairEdge.id,"accepted");setPairEdge(null);}}>Accept connection</button><button className="danger" onClick={()=>{void reviewEdge(pairEdge.id,"rejected");setPairEdge(null);}}>Reject connection</button></div>}</article></div>}{selected&&<div className="shade" onClick={()=>setSelected(null)}><article className="detail" onClick={e=>e.stopPropagation()}><button className="x" onClick={()=>setSelected(null)}>×</button><small>MEMORY DETAIL · {selected.source}</small>{editing?<><label>Edit title<input value={editTitle} onChange={e=>setEditTitle(e.target.value)}/></label><label>Edit content<textarea rows={8} value={editContent} onChange={e=>setEditContent(e.target.value)}/></label><button onClick={()=>void saveEdit()}>Save changes</button><button className="source" onClick={()=>setEditing(false)}>Cancel</button></>:<><h2>{selected.title}</h2><p>{selected.content}</p><div className="tags">{selected.tags.map(t=><span key={t}>{t}</span>)}</div><footer>Created by {selected.agentId} · {selected.status}</footer><div className="connect-box"><small>CONNECT TO ANOTHER MEMORY</small>{connectMsg&&<p className="connect-msg">{connectMsg}</p>}<input value={connectQuery} onChange={e=>{setConnectQuery(e.target.value);setConnectTarget(null);}} placeholder="Search memories by title…"/>{connectQuery.trim()&&!connectTarget&&<div className="connect-results">{graph.nodes.filter(n=>n.id!==selected.id&&n.title.toLowerCase().includes(connectQuery.trim().toLowerCase())&&!graph.edges.some(e=>(e.source===selected.id&&e.target===n.id)||(e.source===n.id&&e.target===selected.id))).slice(0,6).map(n=><button key={n.id} onClick={()=>setConnectTarget(n)}><i style={{background:typeColor(n.type)}}/>{n.title}</button>)}</div>}{connectTarget&&<div className="connect-confirm"><span>→ {connectTarget.title}</span><input value={connectLabel} onChange={e=>setConnectLabel(e.target.value)} placeholder="Label (defaults to related to)"/><div className="connect-actions"><button onClick={async()=>{try{await connectMemories(selected.id,connectTarget.id,connectLabel);setConnectMsg(`Connected to “${connectTarget.title}”.`);setConnectTarget(null);setConnectQuery("");}catch{setConnectMsg("Could not create that connection.");}}}>Connect</button><button className="danger" onClick={()=>setConnectTarget(null)}>Cancel</button></div></div>}</div><button onClick={()=>{setEditTitle(selected.title);setEditContent(selected.content);setEditing(true)}}>Edit memory</button><button className="danger" onClick={()=>void remove(selected.id)}>Delete memory</button></>}</article></div>}
- </main></div>
+import Sidebar from "./components/Sidebar";
+import CommandBar from "./components/CommandBar";
+import MemoryLibrary from "./components/MemoryLibrary";
+import MemoryDrawer from "./components/MemoryDrawer";
+import Toast from "./components/Toast";
+import { typeColor } from "./types";
+import type { Graph, Memory, Stats } from "./types";
+
+type Tab = "Overview" | "Memories" | "Add knowledge" | "Knowledge Graph" | "Ask Nexus" | "Agents";
+type Message = { id: string; role: "user" | "assistant"; content: string; sources?: { id: string; title: string }[]; caveats?: string[] };
+const API = "";
+const makeId = () => `${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
+
+export default function App() {
+  const [tab,setTab] = useState<Tab>("Overview");
+  const [memories,setMemories] = useState<Memory[]>([]);
+  const [query,setQuery] = useState("");
+  const [graph,setGraph] = useState<Graph>({nodes:[],edges:[]});
+  const [stats,setStats] = useState<Stats>({});
+  const [loading,setLoading] = useState(true);
+  const [busy,setBusy] = useState(false);
+  const [connected,setConnected] = useState(false);
+  const [notice,setNotice] = useState("");
+  const [selected,setSelected] = useState<Memory|null>(null);
+  const [collapsed,setCollapsed] = useState(false);
+  const [commandOpen,setCommandOpen] = useState(false);
+  const [commandQuery,setCommandQuery] = useState("");
+  const [captureMode,setCaptureMode] = useState<"manual"|"extract">("manual");
+  const [title,setTitle] = useState("");
+  const [content,setContent] = useState("");
+  const [tags,setTags] = useState("");
+  const [extractText,setExtractText] = useState("");
+  const [extraction,setExtraction] = useState<any>(null);
+  const [messages,setMessages] = useState<Message[]>([]);
+  const [question,setQuestion] = useState("");
+  const [contextOpen,setContextOpen] = useState(true);
+  const [graphQuery,setGraphQuery] = useState("");
+  const [graphType,setGraphType] = useState("all");
+  const [focusId,setFocusId] = useState<string|null>(null);
+
+  const loadMemories = useCallback(async (q = "") => {
+    const response = await fetch(`${API}/api/memories?q=${encodeURIComponent(q)}`);
+    if (!response.ok) throw new Error("Unable to load memories");
+    const data = await response.json();
+    setMemories(data.memories ?? []);
+  },[]);
+  const refresh = useCallback(async () => {
+    try {
+      const [memoryResponse,graphResponse,statsResponse] = await Promise.all([
+        fetch(`${API}/api/memories?q=${encodeURIComponent(query)}`),
+        fetch("/api/graph?limit=350"),
+        fetch("/api/stats")
+      ]);
+      if (!memoryResponse.ok || !graphResponse.ok || !statsResponse.ok) throw new Error("Workspace API unavailable");
+      const [m,g,s] = await Promise.all([memoryResponse.json(),graphResponse.json(),statsResponse.json()]);
+      setMemories(m.memories ?? []); setGraph(g); setStats(s); setConnected(true);
+    } catch {
+      setConnected(false); setNotice("Backend unavailable — start the API with npm run dev");
+    } finally { setLoading(false); }
+  },[query]);
+  useEffect(() => { void refresh(); },[refresh]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void loadMemories(query).catch(()=>setConnected(false)); },280);
+    return () => window.clearTimeout(timer);
+  },[query,loadMemories]);
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setCommandOpen(v=>!v); }
+      if (event.key === "Escape") { setCommandOpen(false); }
+      if (event.key === "/" && !["INPUT","TEXTAREA"].includes((event.target as HTMLElement)?.tagName ?? "")) { event.preventDefault(); setCommandOpen(true); }
+    };
+    window.addEventListener("keydown",handle); return () => window.removeEventListener("keydown",handle);
+  },[]);
+
+  const recent = useMemo(()=>[...memories].sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt)).slice(0,6),[memories]);
+  const pendingEdges = useMemo(()=>graph.edges.filter(e=>e.status==="suggested"),[graph.edges]);
+  const graphTypes = useMemo(()=>[...new Set(graph.nodes.map(n=>n.type).filter(Boolean))].sort(),[graph.nodes]);
+  const visibleGraphNodes = useMemo(()=>{
+    const q=graphQuery.trim().toLowerCase();
+    return graph.nodes.filter(n=>(graphType==="all"||n.type===graphType)&&(!q||n.title.toLowerCase().includes(q)));
+  },[graph.nodes,graphQuery,graphType]);
+  const graphNodeIds = useMemo(()=>new Set(visibleGraphNodes.map(n=>n.id)),[visibleGraphNodes]);
+  const graphPositions = useMemo(()=>{
+    const groups = new Map<string,typeof visibleGraphNodes>();
+    for(const node of visibleGraphNodes){const key=node.type||"memory";groups.set(key,[...(groups.get(key)??[]),node]);}
+    const entries=[...groups.entries()];
+    const positions=new Map<string,{x:number;y:number}>();
+    entries.forEach(([,items],groupIndex)=>{
+      const groupAngle=(2*Math.PI*groupIndex/Math.max(entries.length,1))-(Math.PI/2);
+      const centerX=520+Math.cos(groupAngle)*330, centerY=390+Math.sin(groupAngle)*260;
+      const radius=Math.max(72,Math.min(175,items.length*17));
+      items.forEach((node,index)=>{
+        const angle=(2*Math.PI*index/Math.max(items.length,1))-(Math.PI/2);
+        positions.set(node.id,{x:centerX+Math.cos(angle)*radius,y:centerY+Math.sin(angle)*radius});
+      });
+    });
+    return positions;
+  },[visibleGraphNodes]);
+  const nodes = useMemo<Node[]>(()=>visibleGraphNodes.map(n=>({
+    id:n.id,position:graphPositions.get(n.id)??{x:0,y:0},data:{label:n.title},
+    style:{background:"#122538",color:"#e5f1f7",border:`1px solid ${typeColor(n.type)}`,borderRadius:13,padding:"13px 15px",width:205,fontSize:12,fontWeight:600,boxShadow:focusId===n.id?`0 0 0 3px ${typeColor(n.type)}33, 0 0 26px ${typeColor(n.type)}55`:"0 8px 24px #02081166",opacity:focusId&&focusId!==n.id?0.42:1}
+  })),[visibleGraphNodes,graphPositions,focusId]);
+  const edges = useMemo<Edge[]>(()=>graph.edges.filter(e=>graphNodeIds.has(e.source)&&graphNodeIds.has(e.target)).map(e=>({
+    id:e.id,source:e.source,target:e.target,label:e.label,animated:e.status==="suggested",
+    markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:e.status==="suggested"?"#d2a96e":"#4d94a8",strokeWidth:focusId&&(e.source===focusId||e.target===focusId)?2.5:1.3,opacity:focusId&&(e.source!==focusId&&e.target!==focusId)?0.18:0.8},
+    labelStyle:{fill:"#a8bfcd",fontSize:10},labelBgStyle:{fill:"#0c1a28",fillOpacity:.9}
+  })),[graph.edges,graphNodeIds,focusId]);
+
+  function navigate(next:Tab){setTab(next);setCommandOpen(false);}
+  async function capture(event:FormEvent){
+    event.preventDefault();setBusy(true);
+    try{const r=await fetch("/api/memories",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title,content,tags:tags.split(",").map(x=>x.trim()).filter(Boolean),source:"manual",metadata:{capturedIn:"Neural Nexus"}})});
+      if(!r.ok)throw new Error("Memory could not be saved");
+      setTitle("");setContent("");setTags("");setNotice("Memory saved to your library");await refresh();setTab("Memories");
+    }catch(e){setNotice(e instanceof Error?e.message:"Capture failed");}finally{setBusy(false);}
+  }
+  async function extract(){
+    setBusy(true);
+    try{const r=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:extractText,source:"manual"})});const data=await r.json();if(!r.ok)throw new Error(data.message??"Extraction failed");setExtraction(data);setNotice("Review the proposed memories before saving");}
+    catch(e){setNotice(e instanceof Error?e.message:"Extraction failed");}finally{setBusy(false);}
+  }
+  async function approveExtraction(){
+    if(!extraction?.jobId)return;setBusy(true);
+    try{const r=await fetch(`/api/extract/${extraction.jobId}/approve`,{method:"POST"});if(!r.ok)throw new Error("Could not approve extraction");setExtraction(null);setExtractText("");await refresh();setNotice("Approved memories added to your library");}
+    catch(e){setNotice(e instanceof Error?e.message:"Approval failed");}finally{setBusy(false);}
+  }
+  async function ask(event?:FormEvent){
+    event?.preventDefault();const prompt=question.trim();if(!prompt||busy)return;
+    const userMessage:Message={id:makeId(),role:"user",content:prompt};
+    setMessages(prev=>[...prev,userMessage]);setQuestion("");setBusy(true);
+    try{const r=await fetch("/api/answer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:prompt})});const data=await r.json();if(!r.ok)throw new Error(data.message??"Nexus could not answer");
+      setMessages(prev=>[...prev,{id:makeId(),role:"assistant",content:data.answer??"I couldn't produce an answer.",sources:data.sources??[],caveats:data.caveats??[]}]);
+    }catch(e){setMessages(prev=>[...prev,{id:makeId(),role:"assistant",content:e instanceof Error?e.message:"An unexpected error occurred."}]);}
+    finally{setBusy(false);}
+  }
+  async function saveMemory(id:string,nextTitle:string,nextContent:string){
+    const r=await fetch(`/api/memories/${id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:nextTitle,content:nextContent})});
+    if(!r.ok)throw new Error("Unable to update memory");await refresh();setSelected(current=>current?.id===id?{...current,title:nextTitle,content:nextContent}:current);setNotice("Memory updated");
+  }
+  async function deleteMemory(id:string){
+    if(!window.confirm("Permanently delete this memory?"))return;
+    const r=await fetch(`/api/memories/${id}`,{method:"DELETE"});if(!r.ok){setNotice("Unable to delete memory");return;}
+    setSelected(null);await refresh();setNotice("Memory deleted");
+  }
+  async function connectMemories(sourceId:string,targetId:string,label:string){
+    const r=await fetch("/api/relationships",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sourceId,targetId,label:label.trim()||"related to"})});
+    if(!r.ok)throw new Error("Connection could not be created");await refresh();setNotice("Knowledge connection created");
+  }
+  async function reviewEdge(id:string,status:"accepted"|"rejected"){
+    const r=await fetch(`/api/relationships/${id}/review`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status})});
+    if(!r.ok){setNotice("Unable to update relationship");return;}await refresh();setNotice(status==="accepted"?"Connection approved":"Connection rejected");
+  }
+  function openSource(id:string){const found=memories.find(m=>m.id===id);if(found){setSelected(found);return;}void fetch(`/api/memories/${id}`).then(r=>r.ok?r.json():null).then(d=>{if(d?.memory)setSelected(d.memory);else if(d?.id)setSelected(d);}).catch(()=>setNotice("Source memory is unavailable"));}
+  const titleMap:Record<Tab,string>={"Overview":"Your cognitive workspace","Memories":"Memory library","Add knowledge":"Add knowledge","Knowledge Graph":"Knowledge graph","Ask Nexus":"Ask Nexus","Agents":"Connected agents"};
+
+  return <div className="app-shell">
+    <Sidebar tab={tab} onNavigate={navigate} collapsed={collapsed} onToggle={()=>setCollapsed(v=>!v)} connected={connected}/>
+    <main className={`main-shell ${collapsed?"main-expanded":""}`}>
+      <header className="topbar">
+        <div className="topbar-title"><span className="eyebrow">NEURAL NEXUS / WORKSPACE</span><h1>{titleMap[tab]}</h1></div>
+        <div className="topbar-actions">
+          <button className="global-search" onClick={()=>{setCommandQuery("");setCommandOpen(true);}}><span>⌕</span><span>Search or jump to…</span><kbd>Ctrl K</kbd></button>
+          <span className={`system-status ${connected?"is-online":"is-offline"}`}><i/>{connected?"All systems normal":"Offline"}</span>
+          <button className="avatar-button" title="Workspace settings" onClick={()=>navigate("Agents")}>NN</button>
+        </div>
+      </header>
+      <div className="page-content" key={tab}>
+        {tab==="Overview"&&<section className="page-stack overview-page">
+          <div className="welcome-row"><div><span className="eyebrow">OVERVIEW</span><h2>Knowledge that compounds.</h2><p>Your memories, relationships, and connected agents in one place.</p></div><button className="button-primary" onClick={()=>{setCaptureMode("manual");navigate("Add knowledge");}}>＋ Add knowledge</button></div>
+          <div className="metric-grid">
+            <article className="metric-card"><span className="metric-icon">◈</span><small>ACTIVE MEMORIES</small><b>{(stats.memories??memories.length).toLocaleString()}</b><span>Stored knowledge</span></article>
+            <article className="metric-card"><span className="metric-icon">⌘</span><small>CONNECTIONS</small><b>{(stats.relationships??graph.edges.length).toLocaleString()}</b><span>Knowledge relationships</span></article>
+            <article className="metric-card"><span className="metric-icon">⌁</span><small>INDEXED VECTORS</small><b>{(stats.embedded??0).toLocaleString()}</b><span>Available for semantic recall</span></article>
+            <article className="metric-card"><span className="metric-icon">⇄</span><small>CONNECTED AGENTS</small><b>{stats.agents?.length??0}</b><span>{stats.aiConfigured?"AI services configured":"AI services not configured"}</span></article>
+          </div>
+          <div className="overview-grid">
+            <section className="surface-card recent-card"><div className="section-heading"><div><span className="eyebrow">RECENT KNOWLEDGE</span><h3>Recently updated</h3></div><button className="text-action" onClick={()=>navigate("Memories")}>View library <span>→</span></button></div>
+              {loading&&recent.length===0?<div className="skeleton-stack">{[1,2,3].map(n=><div className="skeleton-memory" key={n}><i/><b/><span/><span/></div>)}</div>:recent.length?recent.map(m=><button className="recent-row" key={m.id} onClick={()=>setSelected(m)}><span className="memory-type-dot" data-type={m.type}/><span className="recent-copy"><b>{m.title}</b><small>{m.type} · {m.source}</small></span><time>{new Date(m.updatedAt).toLocaleDateString(undefined,{month:"short",day:"numeric"})}</time><span className="row-chevron">›</span></button>):<div className="empty-inline"><b>Your memory library is empty.</b><p>Capture a decision or extract knowledge from a conversation to begin.</p></div>}
+            </section>
+            <section className="surface-card quick-card"><span className="eyebrow">QUICK ACCESS</span><h3>Work with your knowledge</h3>
+              <button className="quick-action" onClick={()=>navigate("Memories")}><span className="quick-glyph">◈</span><span><b>Browse memories</b><small>Search and refine stored knowledge</small></span><span>→</span></button>
+              <button className="quick-action" onClick={()=>navigate("Knowledge Graph")}><span className="quick-glyph">⌘</span><span><b>Explore connections</b><small>Discover relationships between ideas</small></span><span>→</span></button>
+              <button className="quick-action" onClick={()=>navigate("Ask Nexus")}><span className="quick-glyph">◎</span><span><b>Ask Nexus</b><small>Get grounded answers with sources</small></span><span>→</span></button>
+              <button className="quick-action" onClick={()=>navigate("Add knowledge")}><span className="quick-glyph">✧</span><span><b>Extract knowledge</b><small>Turn notes into reviewable memories</small></span><span>→</span></button>
+            </section>
+          </div>
+          <section className="surface-card agent-strip"><div><span className="eyebrow">AGENT NETWORK</span><h3>Connected intelligence</h3><p>Neural Nexus provides a persistent memory layer for your AI agents.</p></div><div className="agent-strip-right"><b>{stats.agents?.length??0}</b><span>registered agents</span><button className="button-secondary" onClick={()=>navigate("Agents")}>Manage agents</button></div></section>
+        </section>}
+
+        {tab==="Memories"&&<MemoryLibrary memories={memories} query={query} onQuery={setQuery} onSelect={setSelected} loading={loading}/>}
+
+        {tab==="Add knowledge"&&<section className="page-stack narrow-page">
+          <div className="page-heading"><div><span className="eyebrow">KNOWLEDGE INGESTION</span><h2>Bring useful context into Nexus.</h2><p>Capture a single durable memory or extract several candidates from source material.</p></div></div>
+          <div className="segmented-tabs"><button className={captureMode==="manual"?"active":""} onClick={()=>setCaptureMode("manual")}>＋ Manual capture</button><button className={captureMode==="extract"?"active":""} onClick={()=>setCaptureMode("extract")}>✧ AI extraction</button></div>
+          {captureMode==="manual"?<section className="surface-card form-card"><div className="form-intro"><span className="eyebrow">MANUAL MEMORY</span><h3>Save something worth keeping.</h3><p>Prefer specific, durable facts. Include enough context that an agent can use this memory later.</p></div><form onSubmit={capture} className="form-stack"><label className="form-field">MEMORY TITLE<input required value={title} onChange={e=>setTitle(e.target.value)} placeholder="A decision, preference, useful fact…" maxLength={300}/></label><label className="form-field">CONTENT<textarea required rows={8} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write the context. Preserve important nuance and uncertainty."/></label><label className="form-field">TAGS <span className="field-hint">Comma separated</span><input value={tags} onChange={e=>setTags(e.target.value)} placeholder="project, decision, preference"/></label><div className="form-footer"><span>Saved memories become available to connected agents.</span><button className="button-primary" disabled={busy||!title.trim()||!content.trim()}>{busy?"Saving…":"Save memory"}</button></div></form></section>:
+          <section className="surface-card form-card"><div className="form-intro"><span className="eyebrow">AI-ASSISTED EXTRACTION</span><h3>Turn conversations into durable knowledge.</h3><p>Paste source material. Nexus proposes facts, preferences, decisions, and relationships. Nothing is stored until you approve it.</p></div><label className="form-field">SOURCE TEXT<textarea rows={11} value={extractText} onChange={e=>setExtractText(e.target.value)} placeholder="Paste conversation, meeting notes, project history, or agent context…"/></label><div className="form-footer"><span>{extractText.length.toLocaleString()} characters · minimum 20</span><button className="button-primary" disabled={busy||extractText.trim().length<20} onClick={()=>void extract()}>{busy?"Analyzing…":"Extract candidate memories"}</button></div>
+            {extraction&&<div className="extraction-review"><div className="section-heading"><div><span className="eyebrow">REVIEW BEFORE SAVING</span><h3>{extraction.memories?.length??0} proposed memories</h3></div><span className="review-badge">Approval required</span></div>{extraction.memories?.map((m:any,i:number)=><article className="candidate-row" key={i}><div><b>{m.title}</b><p>{m.content}</p><small>{m.type} · {Math.round((m.confidence??0)*100)}% confidence</small></div><span className="candidate-dot"/></article>)}<div className="form-footer"><span>Review the candidates above before approval.</span><button className="button-primary" disabled={busy||!extraction.memories?.length} onClick={()=>void approveExtraction()}>{busy?"Saving…":"Approve and save all"}</button></div></div>}
+          </section>}
+        </section>}
+
+        {tab==="Knowledge Graph"&&<section className="page-stack graph-page">
+          <div className="page-heading"><div><span className="eyebrow">RELATIONSHIP MAP</span><h2>See how your knowledge connects.</h2><p>Explore clusters, inspect relationships, and review suggested connections.</p></div><div className="graph-count"><b>{visibleGraphNodes.length}</b><span>nodes</span><b>{edges.length}</b><span>links</span></div></div>
+          <div className="graph-toolbar"><label className="search-field"><span>⌕</span><input value={graphQuery} onChange={e=>setGraphQuery(e.target.value)} placeholder="Find a memory or entity…"/></label><select value={graphType} onChange={e=>setGraphType(e.target.value)}><option value="all">All memory types</option>{graphTypes.map(t=><option key={t} value={t}>{t}</option>)}</select><button className="button-secondary" onClick={()=>setFocusId(null)}>Clear selection</button></div>
+          <div className="graph-legend">{graphTypes.map(t=><button key={t} className={graphType===t?"selected":""} onClick={()=>setGraphType(graphType===t?"all":t)}><i style={{background:typeColor(t)}}/>{t}</button>)}</div>
+          <div className="graph-workspace"><div className="graph-canvas"><ReactFlow nodes={nodes} edges={edges} fitView fitViewOptions={{padding:.22}} minZoom={.12} maxZoom={1.8} onNodeClick={(_,node)=>{setFocusId(node.id);const m=memories.find(x=>x.id===node.id);if(m)setSelected(m);}} onPaneClick={()=>setFocusId(null)} onEdgeClick={(_,edge)=>{const item=graph.edges.find(e=>e.id===edge.id);if(item){const m=memories.find(x=>x.id===item.source);if(m)setSelected(m);}}}><Background color="#243b4e" gap={26} size={1}/><Controls/><MiniMap nodeColor={n=>typeColor(String(n.data.type??"fact"))} maskColor="#07111dcc"/></ReactFlow></div><aside className="graph-inspector"><span className="eyebrow">GRAPH INSPECTOR</span><h3>{focusId?graph.nodes.find(n=>n.id===focusId)?.title:"Explore a memory"}</h3><p>{focusId?"Selected memory and its direct relationships. Select a node to open its full detail.":"Choose a node to inspect its connections. Use the filters to narrow the map."}</p>{focusId&&<button className="button-secondary full-button" onClick={()=>{const m=memories.find(x=>x.id===focusId);if(m)setSelected(m);}}>Open memory details</button>}<div className="inspector-divider"/><small>RELATIONSHIPS NEEDING REVIEW</small><b className="pending-count">{pendingEdges.length}</b><span className="muted-copy">Suggested links are not confirmed until approved.</span></aside></div>
+          <section className="surface-card suggestions-card"><div className="section-heading"><div><span className="eyebrow">RELATIONSHIP REVIEW</span><h3>Suggested connections</h3></div><span className="review-badge">{pendingEdges.length} pending</span></div>
+            {pendingEdges.length?pendingEdges.slice(0,12).map(edge=><div className="suggestion-row" key={edge.id}><div><b>{graph.nodes.find(n=>n.id===edge.source)?.title??"Memory"}</b><span>→ {edge.label} →</span><b>{graph.nodes.find(n=>n.id===edge.target)?.title??"Memory"}</b></div><div className="suggestion-actions"><button className="button-secondary" onClick={()=>void reviewEdge(edge.id,"rejected")}>Dismiss</button><button className="button-primary" onClick={()=>void reviewEdge(edge.id,"accepted")}>Approve</button></div></div>):<p className="empty-copy">No suggested connections are waiting for review.</p>}
+          </section>
+        </section>}
+
+        {tab==="Ask Nexus"&&<section className="page-stack ask-page">
+          <div className="page-heading"><div><span className="eyebrow">GROUNDED REASONING</span><h2>Ask what your knowledge knows.</h2><p>Answers are grounded in stored memories and include their source records.</p></div><button className="button-secondary" onClick={()=>setContextOpen(v=>!v)}>{contextOpen?"Hide context":"Show context"}</button></div>
+          <div className={`ask-layout ${contextOpen?"with-context":""}`}>
+            <section className="surface-card chat-panel"><div className="chat-header"><div><span className="nexus-orb">N</span><span><b>Nexus</b><small>Memory-grounded assistant</small></span></div><button className="text-action" onClick={()=>setMessages([])}>Clear conversation</button></div>
+              <div className="chat-scroll">{messages.length===0?<div className="chat-empty"><div className="large-orb">N</div><h3>Start with a question.</h3><p>Nexus searches your stored memories and explains what it can support.</p><div className="prompt-suggestions">{["What decisions have I made recently?","What do I know about my current projects?","Which preferences should my agents remember?"].map(q=><button key={q} onClick={()=>setQuestion(q)}>{q}<span>↗</span></button>)}</div></div>:messages.map(m=><article className={`chat-message ${m.role}`} key={m.id}><span className="message-avatar">{m.role==="user"?"YOU":"N"}</span><div className="message-body"><small>{m.role==="user"?"YOU":"NEXUS"}</small><p>{m.content}</p>{m.caveats?.map(c=><div className="caveat" key={c}>{c}</div>)}{m.sources?.length>0&&<div className="inline-sources"><span>USED {m.sources.length} SOURCES</span>{m.sources.map(s=><button key={s.id} onClick={()=>openSource(s.id)}>{s.title} ↗</button>)}</div>}</div></article>)}{busy&&<div className="typing-indicator"><i/><i/><i/> <span>Searching memory context…</span></div>}</div>
+              <form className="chat-composer" onSubmit={e=>void ask(e)}><textarea rows={2} value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();void ask();}}} placeholder="Ask about a decision, project, person, or preference…"/><div><span>Enter to send · Shift + Enter for a new line</span><button className="button-primary" disabled={busy||!question.trim()}>{busy?"Thinking…":"Ask Nexus ↗"}</button></div></form>
+            </section>
+            {contextOpen&&<aside className="surface-card context-panel"><span className="eyebrow">MEMORY CONTEXT</span><h3>Sources and retrieval</h3><p>Source memories used to support the latest answer appear here. Open any source to inspect the original record.</p>{[...messages].reverse().find(m=>m.role==="assistant"&&m.sources?.length)?.sources?.map(source=><button className="context-source" key={source.id} onClick={()=>openSource(source.id)}><span>◈</span><b>{source.title}</b><small>Open source →</small></button>)??<div className="context-empty">No sources yet. Ask a question to see which memories Nexus retrieves.</div>}<div className="context-note"><b>Transparency</b><p>Answers should distinguish stored facts from uncertainty. Always inspect the source memory when a detail matters.</p></div></aside>}
+          </div>
+        </section>}
+
+        {tab==="Agents"&&<section className="page-stack narrow-page"><div className="page-heading"><div><span className="eyebrow">AGENT NETWORK</span><h2>Persistent memory for your agents.</h2><p>Each agent uses an isolated memory space and a unique bearer token.</p></div></div>
+          <section className="surface-card agents-card"><div className="section-heading"><div><span className="eyebrow">REGISTERED AGENTS</span><h3>Agent activity</h3></div><span className="review-badge">{stats.agents?.length??0} agents</span></div>{stats.agents?.length?stats.agents.map(agent=><div className="agent-row" key={agent.id}><span className="agent-avatar">{agent.id.slice(0,2).toUpperCase()}</span><div><b>{agent.id}</b><small>{agent.lastActive?new Date(agent.lastActive).toLocaleString():"Activity unavailable"}</small></div><strong>{agent.memoryCount.toLocaleString()} memories</strong></div>):<div className="empty-inline"><b>No agent activity recorded yet.</b><p>Configure a unique 32+ character secret for each agent in AGENT_API_KEYS.</p></div>}</section>
+          <section className="surface-card api-card"><span className="eyebrow">INTEGRATION</span><h3>Connect an agent</h3><p>Send HTTPS requests to the Neural Nexus agent API. Authentication is handled server-side; never expose an agent secret in frontend code.</p><pre>POST /api/v1/memories{"\n"}POST /api/v1/memories/batch{"\n"}POST /api/v1/recall{"\n"}POST /api/v1/recall/answer{"\n"}POST /api/v1/relationships</pre><div className="api-note">Agent identity is derived from the bearer token. Memories are scoped to the authenticated agent.</div></section>
+        </section>}
+      </div>
+    </main>
+    <MemoryDrawer memory={selected} memories={memories} graph={graph} onClose={()=>setSelected(null)} onSave={saveMemory} onDelete={deleteMemory} onConnect={connectMemories}/>
+    <CommandBar open={commandOpen} value={commandQuery} onChange={setCommandQuery} memories={memories} onNavigate={navigate} onSelectMemory={setSelected} onClose={()=>setCommandOpen(false)}/>
+    <Toast message={notice} onDismiss={()=>setNotice("")}/>
+  </div>;
 }
