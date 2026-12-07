@@ -85,30 +85,32 @@ export default function App() {
     return graph.nodes.filter(n=>(graphType==="all"||n.type===graphType)&&(!q||n.title.toLowerCase().includes(q)));
   },[graph.nodes,graphQuery,graphType]);
   const graphNodeIds = useMemo(()=>new Set(visibleGraphNodes.map(n=>n.id)),[visibleGraphNodes]);
+  // Use separated type lanes with a fixed grid. The previous circular layout capped
+  // each cluster radius, so larger clusters collapsed into overlapping rings.
   const graphPositions = useMemo(()=>{
     const groups = new Map<string,typeof visibleGraphNodes>();
     for(const node of visibleGraphNodes){const key=node.type||"memory";groups.set(key,[...(groups.get(key)??[]),node]);}
     const entries=[...groups.entries()];
     const positions=new Map<string,{x:number;y:number}>();
-    entries.forEach(([,items],groupIndex)=>{
-      const groupAngle=(2*Math.PI*groupIndex/Math.max(entries.length,1))-(Math.PI/2);
-      const centerX=520+Math.cos(groupAngle)*330, centerY=390+Math.sin(groupAngle)*260;
-      const radius=Math.max(72,Math.min(175,items.length*17));
+    let laneX=120;
+    for(const [,items] of entries){
+      const columns=Math.min(4,Math.max(1,Math.ceil(Math.sqrt(items.length))));
       items.forEach((node,index)=>{
-        const angle=(2*Math.PI*index/Math.max(items.length,1))-(Math.PI/2);
-        positions.set(node.id,{x:centerX+Math.cos(angle)*radius,y:centerY+Math.sin(angle)*radius});
+        const column=index%columns;
+        const row=Math.floor(index/columns);
+        positions.set(node.id,{x:laneX+column*300,y:120+row*155});
       });
-    });
+      laneX+=columns*300+260;
+    }
     return positions;
   },[visibleGraphNodes]);
   const nodes = useMemo<Node[]>(()=>visibleGraphNodes.map(n=>({
     id:n.id,position:graphPositions.get(n.id)??{x:0,y:0},data:{label:n.title,type:n.type},
-    style:{background:"#122538",color:"#e5f1f7",border:`1px solid ${typeColor(n.type)}`,borderRadius:13,padding:"13px 15px",width:205,fontSize:12,fontWeight:600,boxShadow:focusId===n.id?`0 0 0 3px ${typeColor(n.type)}33, 0 0 26px ${typeColor(n.type)}55`:"0 8px 24px #02081166",opacity:focusId&&focusId!==n.id?0.42:1}
+    style:{background:"#122538",color:"#e5f1f7",border:`1px solid ${typeColor(n.type)}`,borderRadius:13,padding:"13px 15px",width:230,minHeight:76,fontSize:13,lineHeight:1.45,fontWeight:600,whiteSpace:"normal",overflowWrap:"anywhere",boxShadow:focusId===n.id?`0 0 0 3px ${typeColor(n.type)}33, 0 0 26px ${typeColor(n.type)}55`:"0 8px 24px #02081166",opacity:focusId&&focusId!==n.id?0.42:1}
   })),[visibleGraphNodes,graphPositions,focusId]);
   const edges = useMemo<Edge[]>(()=>graph.edges.filter(e=>graphNodeIds.has(e.source)&&graphNodeIds.has(e.target)).map(e=>({
-    id:e.id,source:e.source,target:e.target,label:e.label,animated:e.status==="suggested",
-    markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:e.status==="suggested"?"#d2a96e":"#4d94a8",strokeWidth:focusId&&(e.source===focusId||e.target===focusId)?2.5:1.3,opacity:focusId&&(e.source!==focusId&&e.target!==focusId)?0.18:0.8},
-    labelStyle:{fill:"#a8bfcd",fontSize:10},labelBgStyle:{fill:"#0c1a28",fillOpacity:.9}
+    id:e.id,source:e.source,target:e.target,animated:e.status==="suggested",
+    markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:e.status==="suggested"?"#d2a96e":"#4d94a8",strokeWidth:focusId&&(e.source===focusId||e.target===focusId)?2.5:1,opacity:focusId&&(e.source!==focusId&&e.target!==focusId)?0.12:0.42}
   })),[graph.edges,graphNodeIds,focusId]);
 
   function navigate(next:Tab){setTab(next);setCommandOpen(false);}
@@ -207,7 +209,7 @@ export default function App() {
           <div className="page-heading"><div><span className="eyebrow">RELATIONSHIP MAP</span><h2>See how your knowledge connects.</h2><p>Explore clusters, inspect relationships, and review suggested connections.</p></div><div className="graph-count"><b>{visibleGraphNodes.length}</b><span>nodes</span><b>{edges.length}</b><span>links</span></div></div>
           <div className="graph-toolbar"><label className="search-field"><span>⌕</span><input value={graphQuery} onChange={e=>setGraphQuery(e.target.value)} placeholder="Find a memory or entity…"/></label><select value={graphType} onChange={e=>setGraphType(e.target.value)}><option value="all">All memory types</option>{graphTypes.map(t=><option key={t} value={t}>{t}</option>)}</select><button className="button-secondary" onClick={()=>setFocusId(null)}>Clear selection</button></div>
           <div className="graph-legend">{graphTypes.map(t=><button key={t} className={graphType===t?"selected":""} onClick={()=>setGraphType(graphType===t?"all":t)}><i style={{background:typeColor(t)}}/>{t}</button>)}</div>
-          <div className="graph-workspace"><div className="graph-canvas"><ReactFlow nodes={nodes} edges={edges} fitView fitViewOptions={{padding:.22}} minZoom={.12} maxZoom={1.8} onNodeClick={(_,node)=>{setFocusId(node.id);const m=memories.find(x=>x.id===node.id);if(m)setSelected(m);}} onPaneClick={()=>setFocusId(null)} onEdgeClick={(_,edge)=>{const item=graph.edges.find(e=>e.id===edge.id);if(item){const m=memories.find(x=>x.id===item.source);if(m)setSelected(m);}}}><Background color="#243b4e" gap={26} size={1}/><Controls/><MiniMap nodeColor={n=>typeColor(String(n.data.type??"fact"))} maskColor="#07111dcc"/></ReactFlow></div><aside className="graph-inspector"><span className="eyebrow">GRAPH INSPECTOR</span><h3>{focusId?graph.nodes.find(n=>n.id===focusId)?.title:"Explore a memory"}</h3><p>{focusId?"Selected memory and its direct relationships. Select a node to open its full detail.":"Choose a node to inspect its connections. Use the filters to narrow the map."}</p>{focusId&&<button className="button-secondary full-button" onClick={()=>{const m=memories.find(x=>x.id===focusId);if(m)setSelected(m);}}>Open memory details</button>}<div className="inspector-divider"/><small>RELATIONSHIPS NEEDING REVIEW</small><b className="pending-count">{pendingEdges.length}</b><span className="muted-copy">Suggested links are not confirmed until approved.</span></aside></div>
+          <div className="graph-workspace"><div className="graph-canvas"><ReactFlow nodes={nodes} edges={edges} fitView fitViewOptions={{padding:.18,minZoom:.05,maxZoom:1.4}} minZoom={.05} maxZoom={2.2} onNodeClick={(_,node)=>{setFocusId(node.id);const m=memories.find(x=>x.id===node.id);if(m)setSelected(m);}} onPaneClick={()=>setFocusId(null)} onEdgeClick={(_,edge)=>{const item=graph.edges.find(e=>e.id===edge.id);if(item){const m=memories.find(x=>x.id===item.source);if(m)setSelected(m);}}}><Background color="#243b4e" gap={26} size={1}/><Controls/><MiniMap nodeColor={n=>typeColor(String(n.data.type??"fact"))} maskColor="#07111dcc"/></ReactFlow></div><aside className="graph-inspector"><span className="eyebrow">GRAPH INSPECTOR</span><h3>{focusId?graph.nodes.find(n=>n.id===focusId)?.title:"Explore a memory"}</h3><p>{focusId?"Selected memory and its direct relationships. Select a node to open its full detail.":"Choose a node to inspect its connections. Use the filters to narrow the map."}</p>{focusId&&<button className="button-secondary full-button" onClick={()=>{const m=memories.find(x=>x.id===focusId);if(m)setSelected(m);}}>Open memory details</button>}<div className="inspector-divider"/><small>RELATIONSHIPS NEEDING REVIEW</small><b className="pending-count">{pendingEdges.length}</b><span className="muted-copy">Suggested links are not confirmed until approved.</span></aside></div>
           <section className="surface-card suggestions-card"><div className="section-heading"><div><span className="eyebrow">RELATIONSHIP REVIEW</span><h3>Suggested connections</h3></div><span className="review-badge">{pendingEdges.length} pending</span></div>
             {pendingEdges.length?pendingEdges.slice(0,12).map(edge=><div className="suggestion-row" key={edge.id}><div><b>{graph.nodes.find(n=>n.id===edge.source)?.title??"Memory"}</b><span>→ {edge.label} →</span><b>{graph.nodes.find(n=>n.id===edge.target)?.title??"Memory"}</b></div><div className="suggestion-actions"><button className="button-secondary" onClick={()=>void reviewEdge(edge.id,"rejected")}>Dismiss</button><button className="button-primary" onClick={()=>void reviewEdge(edge.id,"accepted")}>Approve</button></div></div>):<p className="empty-copy">No suggested connections are waiting for review.</p>}
           </section>
