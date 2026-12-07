@@ -78,7 +78,7 @@ function normalizeExtraction(raw:any):{memories:ExtractedMemory[],relationships:
   if(entities.length>=300)break;
   const name=String(e?.name??e?.canonical_name??"").trim(),type=String(e?.type??e?.entity_type??"concept").trim().toLowerCase();
   if(!name||!type)continue;
-  const aliases=Array.isArray(e?.aliases)?[...new Set(e.aliases.map((a:unknown)=>String(a).trim()).filter(Boolean))].slice(0,20):[];
+  const aliases:string[]=Array.isArray(e?.aliases)?Array.from(new Set<string>(e.aliases.map((a:unknown)=>String(a).trim()).filter((a:string)=>Boolean(a)))).slice(0,20):[];
   entities.push({name:name.slice(0,240),type:type.slice(0,60),description:e?.description?String(e.description).slice(0,2000):undefined,aliases,confidence:clamp(e?.confidence)});
  }
  const mentions:ExtractedMention[]=[];
@@ -213,9 +213,10 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
         if(inserted.changes)relationships++;
       }
     }
+    const extractedEntities=result.entities??[];
     const entityIds=new Map<number,string>();
-    for(let i=0;i<(result.entities??[]).length;i++){
-      const entity=result.entities[i],supported=(result.mentions??[]).some((m:any)=>m.entityIndex===i&&ids.has(m.memoryIndex));
+    for(let i=0;i<extractedEntities.length;i++){
+      const entity=extractedEntities[i],supported=(result.mentions??[]).some((m:any)=>m.entityIndex===i&&ids.has(m.memoryIndex));
       if(!supported)continue;
       entityIds.set(i,resolveOrCreateEntity(job.source_agent,{name:String(entity.name),type:String(entity.type??"concept"),description:entity.description,aliases:Array.isArray(entity.aliases)?entity.aliases:[],confidence:Number(entity.confidence??0.8)}).id);
     }
@@ -228,7 +229,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
     return {ids:[...ids.values()],relationships,entities:entityIds.size,entityLinks};
   })();
   for(const id of saved.ids){const row=db.prepare("SELECT title,content FROM memories WHERE id=?").get(id) as any;if(row)await index(job.source_agent,id,row.title,row.content);}
-  return {ok:true,created:saved.ids.length,relationships:saved.relationships,rejected:(result.memories??[]).length-saved.ids.length};
+  return {ok:true,created:saved.ids.length,relationships:saved.relationships,entities:saved.entities,entityLinks:saved.entityLinks,rejected:(result.memories??[]).length-saved.ids.length};
  });
  app.post("/api/extract/:jobId/reject",async(req,reply)=>{
   const {jobId}=req.params as {jobId:string};
