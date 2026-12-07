@@ -255,7 +255,7 @@ test("extraction approval is idempotent", async () => {
     const now = new Date().toISOString();
     db.prepare("INSERT INTO extraction_jobs(id,source_agent,source_ref,input_text,status,result_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
       .run(jobId, "agent-a", null, "probe", "review", JSON.stringify(result), now, now);
-    const first = await app.inject({ method: "POST", url: `/api/extract/${jobId}/approve` });
+    const first = await app.inject({ method: "POST", url: `/api/extract/${jobId}/approve`, payload: { candidates: [{ sourceIndex: 0, type: "fact", title: "Idempotency probe memory", content: "Approving twice must not duplicate this.", tags: [], confidence: 0.9 }] } });
     assert.equal(first.statusCode, 200);
     assert.equal(first.json().created, 1);
     const second = await app.inject({ method: "POST", url: `/api/extract/${jobId}/approve` });
@@ -295,7 +295,7 @@ test("semantic recall ignores other embedding models and low scores", async () =
     });
     assert.equal(res.statusCode, 200);
     const body = res.json();
-    assert.equal(body.mode, "lexical");
+    assert.equal(body.mode, "keyword");
     assert.equal(body.memories.length, 0);
   } finally {
     globalThis.fetch = prevFetch;
