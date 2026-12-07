@@ -475,3 +475,31 @@ test("FTS index follows memory title and content amendments", async () => {
     else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
   }
 });
+
+test("duplicate detection identifies exact content matches without changing either memory", async () => {
+  const previousFlag=process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;process.env.ENABLE_LOCAL_WORKSPACE_ROUTES="true";
+  try {
+    const content="The Neural Nexus project uses SQLite as its initial persistent memory database.";
+    const first=await app.inject({method:"POST",url:"/api/memories",payload:{title:"Database decision",content}});
+    const second=await app.inject({method:"POST",url:"/api/memories",payload:{title:"Storage architecture",content}});
+    assert.equal(first.statusCode,201);assert.equal(second.statusCode,201);
+    const response=await app.inject({method:"GET",url:"/api/duplicates"});
+    assert.equal(response.statusCode,200);
+    assert.ok(response.json().pairs.some((pair:any)=>pair.kind==="exact"&&[pair.left.id,pair.right.id].includes(first.json().memoryId)&&[pair.left.id,pair.right.id].includes(second.json().memoryId)));
+    const unchanged=await app.inject({method:"GET",url:"/api/memories?q=Database"});
+    assert.ok(unchanged.json().memories.some((m:any)=>m.id===first.json().memoryId&&m.status==="active"));
+    assert.ok(unchanged.json().memories.some((m:any)=>m.id===second.json().memoryId&&m.status==="active"));
+  } finally {if(previousFlag===undefined)delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES=previousFlag;}
+});
+
+test("duplicate detection reports near matches above the configured threshold", async () => {
+  const previousFlag=process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;process.env.ENABLE_LOCAL_WORKSPACE_ROUTES="true";
+  try {
+    const first=await app.inject({method:"POST",url:"/api/memories",payload:{title:"Neural Nexus database strategy",content:"Neural Nexus stores durable project memories in a SQLite database with persistent local storage and searchable records."}});
+    const second=await app.inject({method:"POST",url:"/api/memories",payload:{title:"Neural Nexus storage strategy",content:"Neural Nexus stores durable project memories in a SQLite database with persistent local storage and searchable records for agents."}});
+    assert.equal(first.statusCode,201);assert.equal(second.statusCode,201);
+    const response=await app.inject({method:"GET",url:"/api/duplicates?threshold=0.7"});
+    assert.equal(response.statusCode,200);
+    assert.ok(response.json().pairs.some((pair:any)=>pair.kind==="near"&&pair.score>=0.7&&[pair.left.id,pair.right.id].includes(first.json().memoryId)&&[pair.left.id,pair.right.id].includes(second.json().memoryId)));
+  } finally {if(previousFlag===undefined)delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES=previousFlag;}
+});
