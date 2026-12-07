@@ -11,7 +11,7 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS memories (
  id TEXT PRIMARY KEY, type TEXT NOT NULL DEFAULT 'memory', title TEXT NOT NULL, content TEXT NOT NULL,
  tags_json TEXT NOT NULL DEFAULT '[]', source TEXT NOT NULL, agent_id TEXT NOT NULL, external_id TEXT,
- confidence REAL, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+ confidence REAL, metadata_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS memories_agent_external_idx ON memories(agent_id,external_id) WHERE external_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS relationships (
