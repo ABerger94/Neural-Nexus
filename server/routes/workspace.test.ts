@@ -108,14 +108,33 @@ test("competing agent amendments are flagged as conflicts", async () => {
   assert.equal(second.json().conflictDetected, true);
 });
 
-test("explicitly shared memories can receive proposals from multiple agents", async () => {
-  const created = await app.inject({
+test("only owner-shared memories can receive proposals from multiple agents", async () => {
+  const agentCreated = await app.inject({
     method: "POST", url: "/api/v1/memories",
     headers: { authorization: `Bearer ${tokenA}` },
-    payload: { title: "Shared project fact", content: "The shared project uses a blue deployment environment.", metadata: { shared: true } }
+    payload: { title: "Agent private by default", content: "This record must remain private.", metadata: { shared: true } }
   });
-  assert.equal(created.statusCode, 201);
-  const sharedId = created.json().memoryId;
+  assert.equal(agentCreated.statusCode, 201);
+  const privateToB = await app.inject({
+    method: "GET", url: `/api/v1/memories/${agentCreated.json().memoryId}`,
+    headers: { authorization: `Bearer ${tokenB}` }
+  });
+  assert.equal(privateToB.statusCode, 404);
+
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  let sharedId = "";
+  try {
+    const created = await app.inject({
+      method: "POST", url: "/api/memories",
+      payload: { title: "Shared project fact", content: "The shared project uses a blue deployment environment.", metadata: { shared: true } }
+    });
+    assert.equal(created.statusCode, 201);
+    sharedId = created.json().memoryId;
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
   const visibleToB = await app.inject({
     method: "GET", url: `/api/v1/memories/${sharedId}`,
     headers: { authorization: `Bearer ${tokenB}` }
@@ -135,6 +154,7 @@ test("explicitly shared memories can receive proposals from multiple agents", as
   assert.equal(proposalA.statusCode, 202);
   assert.equal(proposalA.json().conflictDetected, true);
 });
+
 
 test("text search returns only the authenticated agent's memories", async () => {
   const response = await app.inject({
