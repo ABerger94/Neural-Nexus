@@ -184,13 +184,13 @@ export default function App() {
   async function reviewAmendment(id:string,status:"approved"|"rejected"){
     const r=await fetch(`/api/amendments/${id}/review`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status})});
     const data=await r.json().catch(()=>({}));if(!r.ok){setNotice(data.message??"Amendment could not be reviewed; the memory may have changed.");return;}
-    await refresh();setNotice(status==="approved"?"Agent amendment approved and memory updated":"Agent amendment rejected");
+    await refresh();const latestResponse=await fetch("/api/memories");if(latestResponse.ok){const latestData=await latestResponse.json();const latest=(latestData.memories??[]).find((m:Memory)=>m.id===((selected?.id)??""));if(latest)setSelected(latest);}setNotice(status==="approved"?"Agent amendment approved and memory updated":"Agent amendment rejected");
   }
   async function revertMemory(memoryId:string,versionId:string){
     const r=await fetch(`/api/memories/${memoryId}/revert/${versionId}`,{method:"POST"});if(!r.ok)throw new Error("Could not restore memory version");await refresh();const response=await fetch("/api/memories");if(response.ok){const data=await response.json();const latest=(data.memories??[]).find((m:Memory)=>m.id===memoryId);if(latest)setSelected(latest);}setNotice("Memory restored; previous state preserved in history");
   }
   async function mergeMemories(primaryId:string,duplicateId:string){
-    const r=await fetch("/api/memories/merge",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({primaryId,duplicateId})});if(!r.ok)throw new Error("Memories could not be merged");await refresh();setNotice("Memories merged; duplicate archived and provenance retained");
+    const r=await fetch("/api/memories/merge",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({primaryId,duplicateId})});if(!r.ok)throw new Error("Memories could not be merged");await refresh();const response=await fetch("/api/memories");if(response.ok){const data=await response.json();const updated=(data.memories??[]).find((m:Memory)=>m.id===primaryId);if(updated)setSelected(updated);}setNotice("Memories merged; duplicate archived and provenance retained");
   }
   async function shareMemory(id:string,shared:boolean){
     const memory=memories.find(m=>m.id===id);if(!memory)throw new Error("Memory not found");
