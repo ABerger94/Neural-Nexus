@@ -29,7 +29,7 @@ Meta Muse is a client of this API; it does not need a Neural Nexus source-code i
 
 - Base URL: `https://YOUR-NEURAL-NEXUS-HOST/api/v1`
 - Header: `Authorization: Bearer YOUR_META_MUSE_KEY`
-- Health: `POST /health`
+- Health: `GET /health`
 - Save: `POST /memories`
 - Batch save: `POST /memories/batch`
 - Recall: `POST /recall`
