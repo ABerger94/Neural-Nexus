@@ -56,11 +56,13 @@ export default function App() {
       const [memoryResponse,graphResponse,statsResponse,healthResponse,duplicatesResponse] = await Promise.all([
         fetch(`${API}/api/memories?q=${encodeURIComponent(query)}`),
         fetch("/api/graph?limit=350"),
-        fetch("/api/stats")
+        fetch("/api/stats"),
+        fetch("/api/diagnostics"),
+        fetch("/api/duplicates?limit=8")
       ]);
-      if (!memoryResponse.ok || !graphResponse.ok || !statsResponse.ok) throw new Error("Workspace API unavailable");
-      const [m,g,s] = await Promise.all([memoryResponse.json(),graphResponse.json(),statsResponse.json()]);
-      setMemories(m.memories ?? []); setGraph(g); setStats(s); setConnected(true);
+      if (!memoryResponse.ok || !graphResponse.ok || !statsResponse.ok || !healthResponse.ok || !duplicatesResponse.ok) throw new Error("Workspace API unavailable");
+      const [m,g,s,h,d] = await Promise.all([memoryResponse.json(),graphResponse.json(),statsResponse.json(),healthResponse.json(),duplicatesResponse.json()]);
+      setMemories(m.memories ?? []); setGraph(g); setStats(s); setHealth(h); setDuplicatePairs(d.pairs ?? []); setConnected(true);
     } catch {
       setConnected(false); setNotice("Backend unavailable — start the API with npm run dev");
     } finally { setLoading(false); }
