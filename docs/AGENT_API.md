@@ -9,7 +9,7 @@ Base URL: `http://127.0.0.1:4317/api/v1`. Authenticate with `Authorization: Bear
 | GET | /memories/:id | Retrieve a memory owned by this agent |
 | PATCH | /memories/:id | Propose an amendment to a memory owned by this agent (returns 202; does not overwrite) |
 | GET | /amendments/:id | Check the status of an amendment proposed by this agent |
-| DELETE | /memories/:id | Delete a memory owned by this agent |
+| DELETE | /memories/:id | Archive a memory owned by this agent while preserving its history |
 | POST | /search | Literal search |
 | POST | /recall | Semantic recall (lexical fallback) |
 | POST | /recall/answer | Grounded AI answer with source IDs |
@@ -51,3 +51,8 @@ Agent PATCH requests are proposals, not direct writes. This includes shared memo
 - Local owner UI: `POST /api/memories/merge` with `{"primaryId":"...","duplicateId":"..."}` merges a duplicate into the primary record, retains source snapshots, rehomes relationships, and archives the duplicate.
 
 A proposal is rejected with HTTP 409 if the memory changed after the proposal was created; the owner must review the latest version and ask the agent to resubmit. Competing proposals that change the same field to different values are flagged as conflicts. Local owner routes remain disabled unless `ENABLE_LOCAL_WORKSPACE_ROUTES=true` and must only be exposed on the trusted local desktop interface.
+
+
+## Archiving and restoration
+
+Deleting through the agent API now archives the memory instead of physically deleting it. Archived memories are excluded from normal search and recall, but their version history and source records remain available. The owner can restore an archived memory through the local `POST /api/memories/:id/restore` endpoint or the Memory Library's Archived status filter and detail drawer.
