@@ -57,6 +57,20 @@ CREATE INDEX IF NOT EXISTS relationships_target_idx ON relationships(target_id);
 CREATE INDEX IF NOT EXISTS memory_versions_memory_idx ON memory_versions(memory_id,version DESC);
 CREATE INDEX IF NOT EXISTS memory_amendments_memory_idx ON memory_amendments(memory_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS memory_conflicts_memory_idx ON memory_conflicts(memory_id,status);
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(title,content,tags,content='memories',content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS memories_fts_insert AFTER INSERT ON memories BEGIN
+ INSERT INTO memories_fts(rowid,title,content,tags) VALUES(new.rowid,new.title,new.content,new.tags_json);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_fts_delete AFTER DELETE ON memories BEGIN
+ INSERT INTO memories_fts(memories_fts,rowid,title,content,tags) VALUES('delete',old.rowid,old.title,old.content,old.tags_json);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_fts_update AFTER UPDATE OF title,content,tags_json ON memories BEGIN
+ INSERT INTO memories_fts(memories_fts,rowid,title,content,tags) VALUES('delete',old.rowid,old.title,old.content,old.tags_json);
+ INSERT INTO memories_fts(rowid,title,content,tags) VALUES(new.rowid,new.title,new.content,new.tags_json);
+END;
+INSERT INTO memories_fts(rowid,title,content,tags)
+ SELECT m.rowid,m.title,m.content,m.tags_json FROM memories m
+ WHERE NOT EXISTS (SELECT 1 FROM memories_fts f WHERE f.rowid=m.rowid);
 `);
 try { db.exec("ALTER TABLE memory_versions ADD COLUMN changes_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* already migrated */ }
 export function closeDatabase(){ db.close(); }
