@@ -519,3 +519,25 @@ test("search relevance evaluation rejects empty or malformed benchmark cases", a
   const response=await app.inject({method:"POST",url:"/api/v1/search/evaluate",headers:{authorization:`Bearer ${tokenA}`},payload:{cases:[]}});
   assert.equal(response.statusCode,400);
 });
+
+test("extraction provider failures are persisted for diagnostics without exposing API keys", async () => {
+  const names=["AI_CHAT_PROVIDER","OPENROUTER_API_KEY","OPENROUTER_CHAT_MODEL","GEMINI_API_KEY","GEMINI_CHAT_MODEL"];
+  const previous=Object.fromEntries(names.map(name=>[name,process.env[name]])),previousFetch=globalThis.fetch,previousFlag=process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  try {
+    process.env.ENABLE_LOCAL_WORKSPACE_ROUTES="true";process.env.AI_CHAT_PROVIDER="openrouter";
+    process.env.OPENROUTER_API_KEY="diagnostic-test-secret";process.env.OPENROUTER_CHAT_MODEL="test-model";
+    delete process.env.GEMINI_API_KEY;delete process.env.GEMINI_CHAT_MODEL;
+    globalThis.fetch=async()=>new Response("provider unavailable",{status:503});
+    const failed=await app.inject({method:"POST",url:"/api/extract",payload:{text:"The team decided to retain SQLite as the durable memory store.",source:"diagnostic-test"}});
+    assert.equal(failed.statusCode,502);
+    const diagnostics=await app.inject({method:"GET",url:"/api/diagnostics"});
+    assert.equal(diagnostics.statusCode,200);
+    assert.ok(diagnostics.json().extractions.recent.some((job:any)=>job.status==="failed"&&String(job.error).includes("HTTP 503")));
+    assert.ok(diagnostics.json().providers.recentEvents.some((event:any)=>event.kind==="chat"&&!event.ok));
+    assert.ok(!JSON.stringify(diagnostics.json()).includes("diagnostic-test-secret"));
+  } finally {
+    globalThis.fetch=previousFetch;
+    for(const name of names){if(previous[name]===undefined)delete process.env[name];else process.env[name]=previous[name]!;}
+    if(previousFlag===undefined)delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES=previousFlag;
+  }
+});
