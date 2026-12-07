@@ -20,7 +20,7 @@ Example memory:
 ```json
 {"title":"Project decision","content":"We selected SQLite for local persistence.","tags":["project","decision"],"source":"meta-muse","external_id":"decision-2026-001","metadata":{"project":"Neural Nexus"}}
 ```
-Use a stable external_id for idempotent retries. All memory reads, writes, updates, deletes, searches, recalls, and relationship creation are scoped to the authenticated agent. Agent tokens cannot access another agent's memories.
+Use a stable external_id for idempotent retries. Memory operations are scoped to the authenticated agent by default. An owner or originating agent may explicitly share a memory by setting `metadata.shared` to `true`; shared memories become readable and searchable by all authenticated agents, and any agent may propose an amendment. Agent tokens cannot read or amend another agent's private memories. Deletion remains restricted to the memory's owning agent.
 
 The local desktop API additionally exposes `GET /api/memories`, `POST /api/memories`, `PATCH/DELETE /api/memories/:id`, `GET /api/graph`, `GET /api/stats`, and extraction review routes. Those routes are intended only for the localhost-bound desktop interface. They return 404 when `NODE_ENV=production`; do not enable them on the public service.
 
@@ -40,7 +40,7 @@ Use `external_id` for idempotent memory writes. Keep provider keys only in the N
 
 ## Memory governance and amendments
 
-Agent PATCH requests are proposals, not direct writes. The response includes `amendmentId`, `status: "pending_review"`, and `conflictDetected`. The owner reviews proposals in the Neural Nexus memory detail drawer. Approved proposals create a new immutable version and refresh the semantic embedding. Rejected proposals leave the current memory unchanged.
+Agent PATCH requests are proposals, not direct writes. This includes shared memories, allowing competing agents to suggest different corrections without overwriting one another. The response includes `amendmentId`, `status: "pending_review"`, and `conflictDetected`. The owner reviews proposals in the Neural Nexus memory detail drawer. Approved proposals create a new immutable version and refresh the semantic embedding. Rejected proposals leave the current memory unchanged.
 
 - Local owner UI: `GET /api/memories/:id/versions` lists prior snapshots and actor attribution.
 - Local owner UI: `POST /api/memories/:id/revert/:versionId` restores a previous snapshot while preserving the current state in history.
