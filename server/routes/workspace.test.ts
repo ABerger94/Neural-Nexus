@@ -192,6 +192,35 @@ test("local workspace routes require explicit opt-in", async () => {
   }
 });
 
+test("archiving preserves history and restoration reactivates the memory", async () => {
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  try {
+    const archived = await app.inject({ method: "DELETE", url: `/api/memories/${memoryA}` });
+    assert.equal(archived.statusCode, 200);
+    assert.equal(archived.json().archived, true);
+    const hidden = await app.inject({
+      method: "POST", url: "/api/v1/search",
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { query: "Aster observatory", limit: 20 }
+    });
+    assert.ok(!hidden.json().results.some((m: { id: string }) => m.id === memoryA));
+    const restored = await app.inject({ method: "POST", url: `/api/memories/${memoryA}/restore` });
+    assert.equal(restored.statusCode, 200);
+    const memory = await app.inject({
+      method: "GET", url: `/api/v1/memories/${memoryA}`,
+      headers: { authorization: `Bearer ${tokenA}` }
+    });
+    assert.equal(memory.json().memory.status, "active");
+    const history = await app.inject({ method: "GET", url: `/api/memories/${memoryA}/versions` });
+    assert.ok(history.json().versions.some((v: { changeType: string }) => v.changeType === "archived"));
+    assert.ok(history.json().versions.some((v: { changeType: string }) => v.changeType === "restored"));
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
+
 test("extraction approval is idempotent", async () => {
   const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
   process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
