@@ -3,6 +3,10 @@ import { db } from "./db.js";
 type EmbeddingResponse={data?:{embedding:number[]}[]};
 type ChatResponse={choices?:{message?:{content?:string}}[]};
 const openRouterBase="https://openrouter.ai/api/v1";
+type ProviderEvent={provider:string,kind:"chat"|"embedding",ok:boolean,model:string|null,at:string,durationMs:number,error?:string};
+const providerEvents:ProviderEvent[]=[];
+function recordProviderEvent(event:ProviderEvent){providerEvents.push(event);if(providerEvents.length>50)providerEvents.shift();}
+export function providerDiagnostics(){return {chatProviders:(["openrouter","gemini"] as const).map(provider=>({provider,configured:configured(provider,"chat"),model:model(provider,"chat")??null})),embedding:{provider:process.env.AI_EMBEDDING_PROVIDER??"openrouter",configured:aiConfigured(),model:activeEmbedding().model??null},recentEvents:[...providerEvents].reverse()};}
 function key(provider:"openrouter"|"gemini"){return provider==="openrouter"?process.env.OPENROUTER_API_KEY:process.env.GEMINI_API_KEY;}
 function configured(provider:"openrouter"|"gemini",kind:"chat"|"embedding"){return Boolean(key(provider)&&(kind==="chat"?(provider==="openrouter"?process.env.OPENROUTER_CHAT_MODEL:process.env.GEMINI_CHAT_MODEL):(provider==="openrouter"?process.env.OPENROUTER_EMBEDDING_MODEL:process.env.GEMINI_EMBEDDING_MODEL)));}
 export function activeEmbedding(){const provider=(process.env.AI_EMBEDDING_PROVIDER??"openrouter") as "openrouter"|"gemini";return {provider,model:model(provider,"embedding")};}
@@ -20,10 +24,17 @@ async function embedOne(provider:"openrouter"|"gemini",input:string):Promise<num
  const body=await response.json() as {embedding?:{values?:number[]}};if(!body.embedding?.values)throw new Error("Gemini returned no embedding.");return body.embedding.values;
 }
 export async function embedTexts(input:string[]):Promise<number[][]>{
- const provider=(process.env.AI_EMBEDDING_PROVIDER??"openrouter") as "openrouter"|"gemini";
- if(!["openrouter","gemini"].includes(provider))throw new Error("AI_EMBEDDING_PROVIDER must be openrouter or gemini.");
- if(!configured(provider,"embedding"))throw new Error("Configure the selected embedding provider and model in .env.");
- return Promise.all(input.map(x=>embedOne(provider,x)));
+ const provider=(process.env.AI_EMBEDDING_PROVIDER??"openrouter") as "openrouter"|"gemini",started=Date.now(),selected=model(provider,"embedding")??null;
+ try{
+  if(!["openrouter","gemini"].includes(provider))throw new Error("AI_EMBEDDING_PROVIDER must be openrouter or gemini.");
+  if(!configured(provider,"embedding"))throw new Error("Configure the selected embedding provider and model in .env.");
+  const result=await Promise.all(input.map(x=>embedOne(provider,x)));
+  recordProviderEvent({provider,kind:"embedding",ok:true,model:selected,at:new Date().toISOString(),durationMs:Date.now()-started});
+  return result;
+ }catch(error){
+  recordProviderEvent({provider,kind:"embedding",ok:false,model:selected,at:new Date().toISOString(),durationMs:Date.now()-started,error:(error instanceof Error?error.message:String(error)).slice(0,300)});
+  throw error;
+ }
 }
 export async function embedMemory(id:string,title:string,content:string){
  const provider=(process.env.AI_EMBEDDING_PROVIDER??"openrouter") as "openrouter"|"gemini";
