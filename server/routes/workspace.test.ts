@@ -309,7 +309,9 @@ test("semantic recall ignores other embedding models and low scores", async () =
 test("extraction reports missing chat configuration as an actionable service error", async () => {
   const names = ["AI_CHAT_PROVIDER", "OPENROUTER_API_KEY", "OPENROUTER_CHAT_MODEL", "GEMINI_API_KEY", "GEMINI_CHAT_MODEL"];
   const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  const previousWorkspaceFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
   try {
+    process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
     for (const name of names) delete process.env[name];
     const response = await app.inject({
       method: "POST", url: "/api/extract",
@@ -323,5 +325,7 @@ test("extraction reports missing chat configuration as an actionable service err
       if (previous[name] === undefined) delete process.env[name];
       else process.env[name] = previous[name]!;
     }
+    if (previousWorkspaceFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousWorkspaceFlag;
   }
 });
