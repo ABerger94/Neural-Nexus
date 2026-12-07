@@ -304,3 +304,24 @@ test("semantic recall ignores other embedding models and low scores", async () =
     if (prev.m === undefined) delete process.env.GEMINI_EMBEDDING_MODEL; else process.env.GEMINI_EMBEDDING_MODEL = prev.m;
   }
 });
+
+
+test("extraction reports missing chat configuration as an actionable service error", async () => {
+  const names = ["AI_CHAT_PROVIDER", "OPENROUTER_API_KEY", "OPENROUTER_CHAT_MODEL", "GEMINI_API_KEY", "GEMINI_CHAT_MODEL"];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  try {
+    for (const name of names) delete process.env[name];
+    const response = await app.inject({
+      method: "POST", url: "/api/extract",
+      payload: { text: "A sufficiently long source text to exercise extraction configuration handling." }
+    });
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.json().error, "ai_not_configured");
+    assert.match(response.json().message, /OpenRouter or Gemini chat API key and chat model/);
+  } finally {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name]!;
+    }
+  }
+});
