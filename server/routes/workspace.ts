@@ -61,7 +61,7 @@ function preserveAgentMetadata(old:any,proposal:any){if(proposal.metadata){const
 function snapshot(row:any){return present(row);}
 function recordVersion(row:any,actor:string,actorType:string,changeType="edit",note:string|null=null,previous?:any){
  const version=(db.prepare("SELECT COALESCE(MAX(version),0)+1 n FROM memory_versions WHERE memory_id=?").get(row.id) as any).n;
- const current=snapshot(row),before=previous?snapshot(previous):null,changes:Record<string,{from:unknown,to:unknown}>={};
+ const current:any=snapshot(row),before:any=previous?snapshot(previous):null,changes:Record<string,{from:unknown,to:unknown}>={};
  if(before)for(const key of ["type","title","content","tags","source","confidence","metadata","status"]){if(JSON.stringify(before[key])!==JSON.stringify(current[key]))changes[key]={from:before[key],to:current[key]};}
  db.prepare("INSERT INTO memory_versions(id,memory_id,version,snapshot_json,changes_json,changed_by,actor_type,change_type,change_note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
  .run(randomUUID(),row.id,version,JSON.stringify(current),JSON.stringify(changes),actor,actorType,changeType,note,new Date().toISOString());
