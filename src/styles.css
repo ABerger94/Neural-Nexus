@@ -5,3 +5,19 @@
 .legend .focus-title{color:#e7f3fa;font-size:11px}
 .legend button{background:none;border:1px solid #3b8296;color:#9ce6ef;border-radius:5px;padding:4px 9px;font-size:9px;cursor:pointer}
 .graph{height:calc(100% - 142px)}
+
+.detail.wide{width:min(940px,100%)}
+.pair-title{font-size:19px;line-height:1.45}
+.rel-label{color:#7ed9e8;font-size:14px;white-space:nowrap}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+.pair-card{border:1px solid #294256;border-radius:9px;padding:16px;background:#0b1926}
+.pair-card h3{font-size:15px;margin:9px 0 7px}
+.pair-card p{font-size:12px;line-height:1.7;color:#9bafc2}
+.pair-card>small{color:#70869b;font-size:9px}
+.type-pill{font:9px 'DM Mono',monospace;letter-spacing:1px}
+.pair-actions{display:flex;gap:10px;margin-top:18px}
+.pair-actions button{border:1px solid #3b8296;background:#15394a;color:#a0edf6;padding:10px 15px;border-radius:7px;font:11px Manrope;cursor:pointer}
+.pair-actions button.danger{background:#3b2029;border-color:#74414d;color:#ffc4cb}
+.suggestion span{cursor:pointer}
+.suggestion span:hover{color:#e7f3fa}
+@media(max-width:760px){.pair{grid-template-columns:1fr}}
