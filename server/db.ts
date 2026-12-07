@@ -65,12 +65,10 @@ CREATE TRIGGER IF NOT EXISTS memories_fts_delete AFTER DELETE ON memories BEGIN
  INSERT INTO memories_fts(memories_fts,rowid,title,content,tags_json) VALUES('delete',old.rowid,old.title,old.content,old.tags_json);
 END;
 CREATE TRIGGER IF NOT EXISTS memories_fts_update AFTER UPDATE OF title,content,tags_json ON memories BEGIN
- INSERT INTO memories_fts(memories_fts,rowid,title,content,tags) VALUES('delete',old.rowid,old.title,old.content,old.tags_json);
- INSERT INTO memories_fts(rowid,title,content,tags) VALUES(new.rowid,new.title,new.content,new.tags_json);
+ INSERT INTO memories_fts(memories_fts,rowid,title,content,tags_json) VALUES('delete',old.rowid,old.title,old.content,old.tags_json);
+ INSERT INTO memories_fts(rowid,title,content,tags_json) VALUES(new.rowid,new.title,new.content,new.tags_json);
 END;
-INSERT INTO memories_fts(rowid,title,content,tags)
- SELECT m.rowid,m.title,m.content,m.tags_json FROM memories m
- WHERE NOT EXISTS (SELECT 1 FROM memories_fts f WHERE f.rowid=m.rowid);
+INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
 `);
 try { db.exec("ALTER TABLE memory_versions ADD COLUMN changes_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* already migrated */ }
 export function closeDatabase(){ db.close(); }
