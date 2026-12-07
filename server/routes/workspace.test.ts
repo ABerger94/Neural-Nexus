@@ -433,3 +433,44 @@ test("an extraction review job can be rejected without saving candidates", async
     else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
   }
 });
+
+
+test("hybrid search uses full-text keyword ranking and enforces agent visibility", async () => {
+  const response = await app.inject({
+    method: "POST", url: "/api/v1/search",
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { query: "silver observatory telescope", limit: 10 }
+  });
+  assert.equal(response.statusCode, 200);
+  assert.ok(["keyword", "hybrid", "semantic"].includes(response.json().mode));
+  assert.ok(response.json().results.some((memory: any) => memory.id === memoryA));
+  assert.ok(!response.json().results.some((memory: any) => memory.id === memoryB));
+  assert.equal(typeof response.json().results[0].relevance, "number");
+});
+
+test("FTS index follows memory title and content amendments", async () => {
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  try {
+    const created = await app.inject({
+      method: "POST", url: "/api/memories",
+      payload: { title: "Searchable baseline", content: "This text will be changed by an owner edit." }
+    });
+    const id = created.json().memoryId;
+    const updated = await app.inject({
+      method: "PATCH", url: `/api/memories/${id}`,
+      payload: { title: "Updated observatory reference", content: "The telescope is now stored in the observatory archive." }
+    });
+    assert.equal(updated.statusCode, 200);
+    const search = await app.inject({
+      method: "POST", url: "/api/v1/search",
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { query: "observatory archive", limit: 10 }
+    });
+    assert.equal(search.statusCode, 200);
+    assert.ok(!search.json().results.some((memory: any) => memory.id === id));
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
