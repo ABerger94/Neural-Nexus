@@ -37,8 +37,18 @@ async function hybridSearch(agent:string,query:string,limit:number){
  const fused=new Map<string,{row:any,score:number,keywordRank:number|null,semanticScore:number|null}>();
  lexical.forEach((row,i)=>{const prior=fused.get(row.id)??{row,score:0,keywordRank:null,semanticScore:null};prior.score+=1/(60+i+1);prior.keywordRank=i+1;fused.set(row.id,prior);});
  semantic.forEach((row,i)=>{const prior=fused.get(row.id)??{row,score:0,keywordRank:null,semanticScore:null};prior.score+=1/(60+i+1);prior.semanticScore=row.semanticScore;fused.set(row.id,prior);});
- const results=[...fused.values()].sort((a,b)=>b.score-a.score).slice(0,limit);
- return {mode:semantic.length?(lexical.length?"hybrid":"semantic"):"keyword",results:results.map(x=>({...present(x.row),relevance:Number(x.score.toFixed(5)),keywordRank:x.keywordRank,semanticScore:x.semanticScore===null?null:Number(x.semanticScore.toFixed(4))}))};
+ const queryTerms=[...new Set(terms)].slice(0,20),normalizedQuery=query.toLowerCase().replace(/\\s+/g," ").trim();
+ const reranked=[...fused.values()].map(item=>{
+  const title=String(item.row.title).toLowerCase(),body=(String(item.row.content)+" "+String(item.row.tags_json)).toLowerCase();
+  const titleHits=queryTerms.filter(term=>title.includes(term)).length,bodyHits=queryTerms.filter(term=>body.includes(term)).length;
+  const coverage=queryTerms.length?(titleHits*1.8+bodyHits)/(queryTerms.length*2.8):0;
+  const phrase=normalizedQuery.length>=4&&(title.includes(normalizedQuery)||body.includes(normalizedQuery))?0.12:0;
+  const titleBoost=queryTerms.length?Math.min(0.12,titleHits/queryTerms.length*0.12):0;
+  const rerankScore=item.score+coverage*0.035+phrase+titleBoost;
+  return {...item,rerankScore,coverage};
+ }).sort((a,b)=>b.rerankScore-a.rerankScore);
+ const results=reranked.slice(0,limit);
+ return {mode:semantic.length?(lexical.length?"hybrid":"semantic"):"keyword",results:results.map(x=>({...present(x.row),relevance:Number(x.rerankScore.toFixed(5)),fusionScore:Number(x.score.toFixed(5)),keywordRank:x.keywordRank,semanticScore:x.semanticScore===null?null:Number(x.semanticScore.toFixed(4)),termCoverage:Number(x.coverage.toFixed(3))}))};
 }
 const EXTRACT_PROMPT="Extract durable facts, preferences, decisions, entities and project context from the text. Ignore transient chatter. Do not invent facts; preserve uncertainty.\nReturn JSON in exactly this shape: {\"memories\":[{\"type\":\"fact|preference|decision|project|person|procedure|event|goal|observation|outcome|correction\",\"title\":\"short descriptive title\",\"content\":\"the full fact in one or two sentences\",\"tags\":[\"topic\"],\"confidence\":0.0}],\"relationships\":[{\"from\":0,\"to\":1,\"label\":\"short relationship label\",\"confidence\":0.0}]}\nIn relationships, from and to are zero-based indexes into the memories array you returned. Only link memories that are genuinely related.";
 type ExtractedMemory={type:string,title:string,content:string,tags:string[],confidence:number};
