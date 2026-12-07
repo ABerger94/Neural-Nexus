@@ -56,3 +56,18 @@ A proposal is rejected with HTTP 409 if the memory changed after the proposal wa
 ## Archiving and restoration
 
 Deleting through the agent API now archives the memory instead of physically deleting it. Archived memories are excluded from normal search and recall, but their version history and source records remain available. The owner can restore an archived memory through the local `POST /api/memories/:id/restore` endpoint or the Memory Library's Archived status filter and detail drawer.
+
+## Entity API (Milestone 2)
+
+Entities are scoped to the authenticated agent. Canonical names are normalized with Unicode NFKC, case folding, and punctuation/whitespace normalization. Resolution uses exact canonical-name or registered-alias matches within the same agent and entity type; the API does not silently fuzzy-merge entities.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | /entities | List/search the authenticated agent's entities (optional `q`, `type`, `limit`) |
+| POST | /entities | Resolve or create an entity; accepts `name`, `type`, optional `description`, `aliases`, and `confidence` |
+| GET | /entities/:id | Read an entity and its visible memory mentions |
+| POST | /entities/:id/aliases | Add an alias; conflicting aliases return HTTP 409 |
+| GET | /memories/:id/entities | List entity mentions attached to an accessible memory |
+| POST | /memories/:id/entities | Attach an agent-owned entity to an accessible memory |
+
+Extraction now returns entity candidates and memory-specific mentions alongside memory candidates. The owner approval step resolves entities and writes mention links only for approved memory candidates. Unsupported entity candidates are discarded. Entity merging, fuzzy resolution, and typed entity-to-entity relationships are intentionally not automatic in this initial foundation.
