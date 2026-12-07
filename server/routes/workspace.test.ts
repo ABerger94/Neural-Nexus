@@ -13,7 +13,7 @@ const tokenB = "agent-b-test-token-0123456789-abcdefghijkl";
 process.env.AGENT_API_KEYS = JSON.stringify({ "agent-a": tokenA, "agent-b": tokenB });
 
 const { registerWorkspaceRoutes } = await import("./workspace.js");
-const { closeDatabase } = await import("../db.js");
+const { closeDatabase, db } = await import("../db.js");
 const app = Fastify();
 let memoryA = "";
 let memoryB = "";
@@ -91,13 +91,76 @@ test("agent activity endpoint reveals only the authenticated agent", async () =>
   assert.deepEqual(response.json().agents.map((a: { id: string }) => a.id), ["agent-a"]);
 });
 
-test("local workspace routes are disabled in production mode", async () => {
-  const previous = process.env.NODE_ENV;
-  process.env.NODE_ENV = "production";
+test("local workspace routes require explicit opt-in", async () => {
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
   try {
-    const response = await app.inject({ method: "GET", url: "/api/memories" });
-    assert.equal(response.statusCode, 404);
+    const blocked = await app.inject({ method: "GET", url: "/api/memories" });
+    assert.equal(blocked.statusCode, 404);
+    process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+    const allowed = await app.inject({ method: "GET", url: "/api/memories" });
+    assert.equal(allowed.statusCode, 200);
   } finally {
-    process.env.NODE_ENV = previous;
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
+
+test("extraction approval is idempotent", async () => {
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  try {
+    const jobId = "test-job-approve-once";
+    const result = { memories: [{ type: "fact", title: "Idempotency probe memory", content: "Approving twice must not duplicate this.", tags: [], confidence: 0.9 }], relationships: [] };
+    const now = new Date().toISOString();
+    db.prepare("INSERT INTO extraction_jobs(id,source_agent,source_ref,input_text,status,result_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(jobId, "agent-a", null, "probe", "review", JSON.stringify(result), now, now);
+    const first = await app.inject({ method: "POST", url: `/api/extract/${jobId}/approve` });
+    assert.equal(first.statusCode, 200);
+    assert.equal(first.json().created, 1);
+    const second = await app.inject({ method: "POST", url: `/api/extract/${jobId}/approve` });
+    assert.equal(second.statusCode, 200);
+    assert.equal(second.json().alreadyApproved, true);
+    const count = (db.prepare("SELECT COUNT(*) n FROM memories WHERE title=?").get("Idempotency probe memory") as any).n;
+    assert.equal(count, 1);
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
+
+test("semantic recall ignores other embedding models and low scores", async () => {
+  const prev = { p: process.env.AI_EMBEDDING_PROVIDER, k: process.env.GEMINI_API_KEY, m: process.env.GEMINI_EMBEDDING_MODEL };
+  const prevFetch = globalThis.fetch;
+  process.env.AI_EMBEDDING_PROVIDER = "gemini";
+  process.env.GEMINI_API_KEY = "test-key";
+  process.env.GEMINI_EMBEDDING_MODEL = "model-active";
+  globalThis.fetch = async () => new Response(JSON.stringify({ embedding: { values: [1, 0, 0] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+  try {
+    const created = await app.inject({
+      method: "POST", url: "/api/v1/memories",
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { title: "Orthogonal probe", content: "A memory whose stored vector points elsewhere." }
+    });
+    assert.equal(created.statusCode, 201);
+    const probeId = created.json().memoryId;
+    const now = new Date().toISOString();
+    const ins = db.prepare("INSERT INTO embedding_cache(memory_id,provider,model,vector_json,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(memory_id) DO UPDATE SET provider=excluded.provider,model=excluded.model,vector_json=excluded.vector_json,updated_at=excluded.updated_at");
+    ins.run(memoryA, "gemini", "model-stale", JSON.stringify([1, 0, 0]), now);
+    ins.run(probeId, "gemini", "model-active", JSON.stringify([0, 1, 0]), now);
+    const res = await app.inject({
+      method: "POST", url: "/api/v1/recall",
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { query: "zqxjkvb wqjkz" }
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json();
+    assert.equal(body.mode, "lexical");
+    assert.equal(body.memories.length, 0);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prev.p === undefined) delete process.env.AI_EMBEDDING_PROVIDER; else process.env.AI_EMBEDDING_PROVIDER = prev.p;
+    if (prev.k === undefined) delete process.env.GEMINI_API_KEY; else process.env.GEMINI_API_KEY = prev.k;
+    if (prev.m === undefined) delete process.env.GEMINI_EMBEDDING_MODEL; else process.env.GEMINI_EMBEDDING_MODEL = prev.m;
   }
 });

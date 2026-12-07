@@ -5,6 +5,7 @@ type ChatResponse={choices?:{message?:{content?:string}}[]};
 const openRouterBase="https://openrouter.ai/api/v1";
 function key(provider:"openrouter"|"gemini"){return provider==="openrouter"?process.env.OPENROUTER_API_KEY:process.env.GEMINI_API_KEY;}
 function configured(provider:"openrouter"|"gemini",kind:"chat"|"embedding"){return Boolean(key(provider)&&(kind==="chat"?(provider==="openrouter"?process.env.OPENROUTER_CHAT_MODEL:process.env.GEMINI_CHAT_MODEL):(provider==="openrouter"?process.env.OPENROUTER_EMBEDDING_MODEL:process.env.GEMINI_EMBEDDING_MODEL)));}
+export function activeEmbedding(){const provider=(process.env.AI_EMBEDDING_PROVIDER??"openrouter") as "openrouter"|"gemini";return {provider,model:model(provider,"embedding")};}
 export function aiConfigured(){return configured((process.env.AI_EMBEDDING_PROVIDER??"openrouter") as "openrouter"|"gemini","embedding");}
 function model(provider:"openrouter"|"gemini",kind:"chat"|"embedding"){return kind==="chat"?(provider==="openrouter"?process.env.OPENROUTER_CHAT_MODEL:process.env.GEMINI_CHAT_MODEL):(provider==="openrouter"?process.env.OPENROUTER_EMBEDDING_MODEL:process.env.GEMINI_EMBEDDING_MODEL);}
 async function embedOne(provider:"openrouter"|"gemini",input:string):Promise<number[]>{
