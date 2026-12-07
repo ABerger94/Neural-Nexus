@@ -23,7 +23,7 @@ function save(agent:string,input:z.infer<typeof schema>){
 }
 async function index(id:string,title:string,content:string){if(aiConfigured())try{await embedMemory(id,title,content)}catch(e){console.error("Embedding deferred:",e)}}
 export async function registerWorkspaceRoutes(app:FastifyInstance){
- app.addHook("preHandler",async(req,reply)=>{if(!req.url.startsWith("/api/v1/"))return;const id=authenticate(req as Req);if(!id)return reply.code(401).send({error:"unauthorized"});(req as Req).agentId=id;});
+ app.addHook("preHandler",async(req,reply)=>{if(!req.url.startsWith("/api/v1/")){if(process.env.NODE_ENV==="production"&&req.url.startsWith("/api/"))return reply.code(404).send({error:"not_found"});return;}const id=authenticate(req as Req);if(!id)return reply.code(401).send({error:"unauthorized"});(req as Req).agentId=id;});
  // Local desktop workspace endpoints are bound to localhost by default.
  app.get("/api/memories",async req=>{const q=((req.query as {q?:string}).q??"").trim().slice(0,300),p=`%${q}%`;const rows=q?db.prepare("SELECT * FROM memories WHERE title LIKE ? OR content LIKE ? OR tags_json LIKE ? ORDER BY updated_at DESC LIMIT 250").all(p,p,p):db.prepare("SELECT * FROM memories ORDER BY updated_at DESC LIMIT 250").all();return {memories:(rows as any[]).map(present)};});
  app.post("/api/memories",async(req,reply)=>{const v=schema.safeParse(req.body);if(!v.success)return reply.code(400).send({error:"validation_error",details:v.error.flatten()});const out=save("user",v.data);await index(out.id,v.data.title,v.data.content);return reply.code(out.created?201:200).send({ok:true,memoryId:out.id,created:out.created});});
