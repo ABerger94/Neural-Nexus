@@ -183,11 +183,11 @@ export default function App() {
   }
   async function reviewAmendment(id:string,status:"approved"|"rejected"){
     const r=await fetch(`/api/amendments/${id}/review`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status})});
-    const data=await r.json().catch(()=>({}));if(!r.ok){setNotice(data.message??"Amendment could not be reviewed; the memory may have changed.");throw new Error(data.message??"Amendment review failed");}
+    const data=await r.json().catch(()=>({}));if(!r.ok){setNotice(data.message??"Amendment could not be reviewed; the memory may have changed.");return;}
     await refresh();setNotice(status==="approved"?"Agent amendment approved and memory updated":"Agent amendment rejected");
   }
   async function revertMemory(memoryId:string,versionId:string){
-    const r=await fetch(`/api/memories/${memoryId}/revert/${versionId}`,{method:"POST"});if(!r.ok)throw new Error("Could not restore memory version");await refresh();const latest=memories.find(m=>m.id===memoryId);if(latest)setSelected({...latest});setNotice("Memory restored; previous state preserved in history");
+    const r=await fetch(`/api/memories/${memoryId}/revert/${versionId}`,{method:"POST"});if(!r.ok)throw new Error("Could not restore memory version");await refresh();const response=await fetch(`/api/memories?q=${encodeURIComponent(memoryId)}`);if(response.ok){const data=await response.json();const latest=(data.memories??[]).find((m:Memory)=>m.id===memoryId);if(latest)setSelected(latest);}setNotice("Memory restored; previous state preserved in history");
   }
   async function mergeMemories(primaryId:string,duplicateId:string){
     const r=await fetch("/api/memories/merge",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({primaryId,duplicateId})});if(!r.ok)throw new Error("Memories could not be merged");await refresh();setNotice("Memories merged; duplicate archived and provenance retained");
