@@ -160,13 +160,22 @@ export default function App() {
     }catch(e){setNotice(e instanceof Error?e.message:"Capture failed");}finally{setBusy(false);}
   }
   async function extract(){
-    setBusy(true);
-    try{const r=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:extractText,source:"manual"})});const data=await r.json();if(!r.ok)throw new Error(data.message??"Extraction failed");setExtraction(data);setNotice("Review the proposed memories before saving");}
-    catch(e){setNotice(e instanceof Error?e.message:"Extraction failed");}finally{setBusy(false);}
+    if(busy)return;
+    setBusy(true);setExtraction(null);
+    try{
+      const r=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:extractText,source:"manual"})});
+      const raw=await r.text();let data:any;
+      try{data=raw?JSON.parse(raw):{};}catch{throw new Error("Extraction service returned an unreadable response (HTTP "+r.status+"). Check the server logs.");}
+      if(!r.ok)throw new Error(data.message??data.error??("Extraction failed (HTTP "+r.status+")."));
+      if(!data.jobId||!Array.isArray(data.memories))throw new Error("Extraction service returned an incomplete result. No memories were saved.");
+      if(!data.memories.length)throw new Error("No usable memory candidates were found. Add more source context and try again.");
+      setExtraction(data);setNotice("Found "+data.memories.length+" candidate memories. Review before saving.");
+    }catch(e){setNotice(e instanceof Error?e.message:"Extraction failed. Check the server logs.");}
+    finally{setBusy(false);}
   }
   async function approveExtraction(){
     if(!extraction?.jobId)return;setBusy(true);
-    try{const r=await fetch(`/api/extract/${extraction.jobId}/approve`,{method:"POST"});if(!r.ok)throw new Error("Could not approve extraction");setExtraction(null);setExtractText("");await refresh();setNotice("Approved memories added to your library");}
+    try{const r=await fetch(`/api/extract/${extraction.jobId}/approve`,{method:"POST"});const raw=await r.text();let data:any;try{data=raw?JSON.parse(raw):{};}catch{throw new Error("Approval service returned an unreadable response (HTTP "+r.status+").");}if(!r.ok)throw new Error(data.message??data.error??("Could not approve extraction (HTTP "+r.status+")."));setExtraction(null);setExtractText("");await refresh();setNotice("Approved memories added to your library ("+(data.created??0)+").");}
     catch(e){setNotice(e instanceof Error?e.message:"Approval failed");}finally{setBusy(false);}
   }
   async function ask(event?:FormEvent){
