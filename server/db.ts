@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS extraction_jobs (
 );
 CREATE TABLE IF NOT EXISTS memory_versions (
  id TEXT PRIMARY KEY, memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
- version INTEGER NOT NULL, snapshot_json TEXT NOT NULL, changed_by TEXT NOT NULL,
+ version INTEGER NOT NULL, snapshot_json TEXT NOT NULL, changes_json TEXT NOT NULL DEFAULT '{}', changed_by TEXT NOT NULL,
  actor_type TEXT NOT NULL, change_type TEXT NOT NULL DEFAULT 'edit', change_note TEXT,
  created_at TEXT NOT NULL, UNIQUE(memory_id,version)
 );
@@ -58,4 +58,5 @@ CREATE INDEX IF NOT EXISTS memory_versions_memory_idx ON memory_versions(memory_
 CREATE INDEX IF NOT EXISTS memory_amendments_memory_idx ON memory_amendments(memory_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS memory_conflicts_memory_idx ON memory_conflicts(memory_id,status);
 `);
+try { db.exec("ALTER TABLE memory_versions ADD COLUMN changes_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* already migrated */ }
 export function closeDatabase(){ db.close(); }
