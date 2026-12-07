@@ -50,6 +50,57 @@ test("an agent cannot fetch another agent's memory by ID", async () => {
   assert.equal(response.statusCode, 404);
 });
 
+test("agent amendments require owner approval and preserve version history", async () => {
+  const proposed = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Agent A corrected title" }
+  });
+  assert.equal(proposed.statusCode, 202);
+  assert.equal(proposed.json().status, "pending_review");
+  const unchanged = await app.inject({
+    method: "GET", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` }
+  });
+  assert.equal(unchanged.json().memory.title, "Agent A private note");
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  try {
+    const review = await app.inject({
+      method: "POST", url: `/api/amendments/${proposed.json().amendmentId}/review`,
+      payload: { status: "approved" }
+    });
+    assert.equal(review.statusCode, 200);
+    const updated = await app.inject({
+      method: "GET", url: `/api/v1/memories/${memoryA}`,
+      headers: { authorization: `Bearer ${tokenA}` }
+    });
+    assert.equal(updated.json().memory.title, "Agent A corrected title");
+    const history = await app.inject({ method: "GET", url: `/api/memories/${memoryA}/versions` });
+    assert.equal(history.statusCode, 200);
+    assert.ok(history.json().versions.length >= 2);
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
+
+test("competing agent amendments are flagged as conflicts", async () => {
+  const first = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Proposal one" }
+  });
+  const second = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Proposal two" }
+  });
+  assert.equal(first.statusCode, 202);
+  assert.equal(second.statusCode, 202);
+  assert.equal(second.json().conflictDetected, true);
+});
+
 test("text search returns only the authenticated agent's memories", async () => {
   const response = await app.inject({
     method: "POST", url: "/api/v1/search",
