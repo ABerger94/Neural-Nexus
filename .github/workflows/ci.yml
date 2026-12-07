@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "feature/cognitive-memory-platform"]
+    branches: ["main", "feature/cognitive-memory-platform", "sprint-1/reliable-memory-operations"]
   pull_request:
     branches: ["main"]
 

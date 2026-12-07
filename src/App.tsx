@@ -21,6 +21,8 @@ export default function App() {
   const [query,setQuery] = useState("");
   const [graph,setGraph] = useState<Graph>({nodes:[],edges:[]});
   const [stats,setStats] = useState<Stats>({});
+  const [health,setHealth] = useState<any>(null);
+  const [duplicatePairs,setDuplicatePairs] = useState<any[]>([]);
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
   const [connected,setConnected] = useState(false);
@@ -51,14 +53,16 @@ export default function App() {
   },[]);
   const refresh = useCallback(async () => {
     try {
-      const [memoryResponse,graphResponse,statsResponse] = await Promise.all([
+      const [memoryResponse,graphResponse,statsResponse,healthResponse,duplicatesResponse] = await Promise.all([
         fetch(`${API}/api/memories?q=${encodeURIComponent(query)}`),
         fetch("/api/graph?limit=350"),
-        fetch("/api/stats")
+        fetch("/api/stats"),
+        fetch("/api/diagnostics"),
+        fetch("/api/duplicates?limit=8")
       ]);
-      if (!memoryResponse.ok || !graphResponse.ok || !statsResponse.ok) throw new Error("Workspace API unavailable");
-      const [m,g,s] = await Promise.all([memoryResponse.json(),graphResponse.json(),statsResponse.json()]);
-      setMemories(m.memories ?? []); setGraph(g); setStats(s); setConnected(true);
+      if (!memoryResponse.ok || !graphResponse.ok || !statsResponse.ok || !healthResponse.ok || !duplicatesResponse.ok) throw new Error("Workspace API unavailable");
+      const [m,g,s,h,d] = await Promise.all([memoryResponse.json(),graphResponse.json(),statsResponse.json(),healthResponse.json(),duplicatesResponse.json()]);
+      setMemories(m.memories ?? []); setGraph(g); setStats(s); setHealth(h); setDuplicatePairs(d.pairs ?? []); setConnected(true);
     } catch {
       setConnected(false); setNotice("Backend unavailable — start the API with npm run dev");
     } finally { setLoading(false); }
@@ -169,13 +173,13 @@ export default function App() {
       if(!r.ok)throw new Error(data.message??data.error??("Extraction failed (HTTP "+r.status+")."));
       if(!data.jobId||!Array.isArray(data.memories))throw new Error("Extraction service returned an incomplete result. No memories were saved.");
       if(!data.memories.length)throw new Error("No usable memory candidates were found. Add more source context and try again.");
-      setExtraction(data);setNotice("Found "+data.memories.length+" candidate memories. Review before saving.");
+      setExtraction({...data,candidates:data.memories.map((candidate:any,sourceIndex:number)=>({...candidate,sourceIndex,selected:true}))});setNotice("Found "+data.memories.length+" candidate memories. Review and edit before saving.");
     }catch(e){setNotice(e instanceof Error?e.message:"Extraction failed. Check the server logs.");}
     finally{setBusy(false);}
   }
   async function approveExtraction(){
     if(!extraction?.jobId)return;setBusy(true);
-    try{const r=await fetch(`/api/extract/${extraction.jobId}/approve`,{method:"POST"});const raw=await r.text();let data:any;try{data=raw?JSON.parse(raw):{};}catch{throw new Error("Approval service returned an unreadable response (HTTP "+r.status+").");}if(!r.ok)throw new Error(data.message??data.error??("Could not approve extraction (HTTP "+r.status+")."));setExtraction(null);setExtractText("");await refresh();setNotice("Approved memories added to your library ("+(data.created??0)+").");}
+    try{const candidates=(extraction.candidates??[]).filter((candidate:any)=>candidate.selected).map(({selected, ...candidate}:any)=>candidate);if(!candidates.length)throw new Error("Select at least one candidate, or reject the extraction.");const r=await fetch(`/api/extract/${extraction.jobId}/approve`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({candidates})});const raw=await r.text();let data:any;try{data=raw?JSON.parse(raw):{};}catch{throw new Error("Approval service returned an unreadable response (HTTP "+r.status+").");}if(!r.ok)throw new Error(data.message??data.error??("Could not approve extraction (HTTP "+r.status+")."));setExtraction(null);setExtractText("");await refresh();setNotice("Saved "+(data.created??0)+" memories and "+(data.relationships??0)+" suggested relationships; skipped "+(data.rejected??0)+".");}
     catch(e){setNotice(e instanceof Error?e.message:"Approval failed");}finally{setBusy(false);}
   }
   async function ask(event?:FormEvent){
@@ -272,6 +276,18 @@ export default function App() {
               <button className="quick-action" onClick={()=>navigate("Add knowledge")}><span className="quick-glyph">✧</span><span><b>Extract knowledge</b><small>Turn notes into reviewable memories</small></span><span>→</span></button>
             </section>
           </div>
+          <section className="surface-card health-panel">
+            <div className="section-heading"><div><span className="eyebrow">SYSTEM INTEGRITY</span><h3>Memory health</h3><p className="health-subtitle">Coverage, extraction reliability, and data quality at a glance.</p></div><span className={health?"health-status health-status-good":"health-status"}>{health?"Diagnostics live":"Loading diagnostics"}</span></div>
+            <div className="health-metrics">
+              <div><small>VECTOR COVERAGE</small><b>{Math.round((health?.memories?.embeddingCoverage??0)*100)}%</b><span>{health?.memories?.embedded??0} of {health?.memories?.active??0} active memories indexed</span></div>
+              <div><small>FAILED EXTRACTIONS</small><b>{health?.extractions?.byStatus?.find((x:any)=>x.status==="failed")?.count??0}</b><span>Provider or parsing failures recorded</span></div>
+              <div><small>PENDING RELATIONSHIPS</small><b>{health?.relationships?.find((x:any)=>x.status==="suggested")?.count??0}</b><span>Awaiting owner review</span></div>
+              <div><small>DUPLICATE CANDIDATES</small><b>{duplicatePairs.length}</b><span>Exact and near matches to inspect</span></div>
+            </div>
+            <div className="health-provider-row"><div><span className="eyebrow">PROVIDER CONFIGURATION</span>{(health?.providers?.chatProviders??[]).map((provider:any)=><span className="provider-chip" key={provider.provider}><i className={provider.configured?"provider-ready":"provider-missing"}/>{provider.provider} · {provider.configured?"configured":"not configured"}</span>)}<span className="provider-chip"><i className={health?.providers?.embedding?.configured?"provider-ready":"provider-missing"}/>Embeddings · {health?.providers?.embedding?.configured?health.providers.embedding.model:"not configured"}</span></div></div>
+            {health?.extractions?.recent?.some((job:any)=>job.status==="failed")&&<div className="health-alert"><b>Recent extraction failure</b><span>{health.extractions.recent.find((job:any)=>job.status==="failed")?.error??"See diagnostics for details"}</span></div>}
+            {duplicatePairs.length>0&&<div className="health-duplicates"><div className="health-duplicates-heading"><b>Potential duplicates</b><span>Review before merging</span></div>{duplicatePairs.slice(0,4).map((pair:any)=><div className="health-duplicate-row" key={pair.left.id+pair.right.id}><div><b>{pair.left.title}</b><span>and</span><b>{pair.right.title}</b></div><span className="duplicate-score">{pair.kind==="exact"?"Exact":Math.round(pair.score*100)+"% similar"}</span><button className="text-action" onClick={()=>setSelected(pair.left)}>Inspect</button></div>)}</div>}
+          </section>
           <section className="surface-card agent-strip"><div><span className="eyebrow">AGENT NETWORK</span><h3>Connected intelligence</h3><p>Neural Nexus provides a persistent memory layer for your AI agents.</p></div><div className="agent-strip-right"><b>{stats.agents?.length??0}</b><span>registered agents</span><button className="button-secondary" onClick={()=>navigate("Agents")}>Manage agents</button></div></section>
         </section>}
 
@@ -282,7 +298,7 @@ export default function App() {
           <div className="segmented-tabs"><button className={captureMode==="manual"?"active":""} onClick={()=>setCaptureMode("manual")}>＋ Manual capture</button><button className={captureMode==="extract"?"active":""} onClick={()=>setCaptureMode("extract")}>✧ AI extraction</button></div>
           {captureMode==="manual"?<section className="surface-card form-card"><div className="form-intro"><span className="eyebrow">MANUAL MEMORY</span><h3>Save something worth keeping.</h3><p>Prefer specific, durable facts. Include enough context that an agent can use this memory later.</p></div><form onSubmit={capture} className="form-stack"><label className="form-field">MEMORY TITLE<input required value={title} onChange={e=>setTitle(e.target.value)} placeholder="A decision, preference, useful fact…" maxLength={300}/></label><label className="form-field">CONTENT<textarea required rows={8} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write the context. Preserve important nuance and uncertainty."/></label><label className="form-field">TAGS <span className="field-hint">Comma separated</span><input value={tags} onChange={e=>setTags(e.target.value)} placeholder="project, decision, preference"/></label><div className="form-footer"><span>Saved memories become available to connected agents.</span><button className="button-primary" disabled={busy||!title.trim()||!content.trim()}>{busy?"Saving…":"Save memory"}</button></div></form></section>:
           <section className="surface-card form-card"><div className="form-intro"><span className="eyebrow">AI-ASSISTED EXTRACTION</span><h3>Turn conversations into durable knowledge.</h3><p>Paste source material. Nexus proposes facts, preferences, decisions, and relationships. Nothing is stored until you approve it.</p></div><label className="form-field">SOURCE TEXT<textarea rows={11} value={extractText} onChange={e=>setExtractText(e.target.value)} placeholder="Paste conversation, meeting notes, project history, or agent context…"/></label><div className="form-footer"><span>{extractText.length.toLocaleString()} characters · minimum 20</span><button className="button-primary" disabled={busy||extractText.trim().length<20} onClick={()=>void extract()}>{busy?"Analyzing…":"Extract candidate memories"}</button></div>
-            {extraction&&<div className="extraction-review"><div className="section-heading"><div><span className="eyebrow">REVIEW BEFORE SAVING</span><h3>{extraction.memories?.length??0} proposed memories</h3></div><span className="review-badge">Approval required</span></div>{extraction.memories?.map((m:any,i:number)=><article className="candidate-row" key={i}><div><b>{m.title}</b><p>{m.content}</p><small>{m.type} · {Math.round((m.confidence??0)*100)}% confidence</small></div><span className="candidate-dot"/></article>)}<div className="form-footer"><span>Review the candidates above before approval.</span><button className="button-primary" disabled={busy||!extraction.memories?.length} onClick={()=>void approveExtraction()}>{busy?"Saving…":"Approve and save all"}</button></div></div>}
+            {extraction&&<div className="extraction-review"><div className="section-heading"><div><span className="eyebrow">REVIEW BEFORE SAVING</span><h3>{extraction.candidates?.length??0} proposed memories</h3></div><span className="review-badge">{extraction.candidates?.filter((m:any)=>m.selected).length??0} selected</span></div>{extraction.candidates?.map((m:any)=><article className="candidate-row candidate-row-editable" key={m.sourceIndex}><div className="candidate-editor"><label className="candidate-select"><input type="checkbox" checked={!!m.selected} onChange={e=>setExtraction((current:any)=>({...current,candidates:current.candidates.map((candidate:any)=>candidate.sourceIndex===m.sourceIndex?{...candidate,selected:e.target.checked}:candidate)}))}/> Include</label><label className="form-field">TITLE<input value={m.title} maxLength={300} onChange={e=>setExtraction((current:any)=>({...current,candidates:current.candidates.map((candidate:any)=>candidate.sourceIndex===m.sourceIndex?{...candidate,title:e.target.value}:candidate)}))}/></label><label className="form-field">CONTENT<textarea rows={3} value={m.content} onChange={e=>setExtraction((current:any)=>({...current,candidates:current.candidates.map((candidate:any)=>candidate.sourceIndex===m.sourceIndex?{...candidate,content:e.target.value}:candidate)}))}/></label><label className="form-field">TAGS<input value={(m.tags??[]).join(", ")} onChange={e=>setExtraction((current:any)=>({...current,candidates:current.candidates.map((candidate:any)=>candidate.sourceIndex===m.sourceIndex?{...candidate,tags:e.target.value.split(",").map((tag:string)=>tag.trim()).filter(Boolean).slice(0,40)}:candidate)}))}/></label><small>{m.type} · {Math.round((m.confidence??0)*100)}% confidence</small></div></article>)}<div className="form-footer"><span>Excluded candidates will not be saved.</span><div className="suggestion-actions"><button className="button-secondary" disabled={busy} onClick={async()=>{setBusy(true);try{const r=await fetch(`/api/extract/${extraction.jobId}/reject`,{method:"POST"});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.message??"Could not reject extraction");setExtraction(null);setNotice("Extraction rejected; no memories were saved.");}catch(error){setNotice(error instanceof Error?error.message:"Rejection failed");}finally{setBusy(false);}}}>Reject all</button><button className="button-primary" disabled={busy||!extraction.candidates?.some((m:any)=>m.selected)} onClick={()=>void approveExtraction()}>{busy?"Saving…":"Approve selected"}</button></div></div></div>}
           </section>}
         </section>}
 
