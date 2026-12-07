@@ -503,3 +503,19 @@ test("duplicate detection reports near matches above the configured threshold", 
     assert.ok(response.json().pairs.some((pair:any)=>pair.kind==="near"&&pair.score>=0.7&&[pair.left.id,pair.right.id].includes(first.json().memoryId)&&[pair.left.id,pair.right.id].includes(second.json().memoryId)));
   } finally {if(previousFlag===undefined)delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES=previousFlag;}
 });
+
+test("search relevance evaluation reports precision, recall, MRR, and nDCG", async () => {
+  const response=await app.inject({method:"POST",url:"/api/v1/search/evaluate",headers:{authorization:`Bearer ${tokenA}`},payload:{k:5,cases:[{query:"silver observatory telescope",relevantIds:[memoryA]}]}});
+  assert.equal(response.statusCode,200);
+  const summary=response.json().summary;
+  assert.equal(summary.queries,1);
+  assert.ok(summary.meanPrecisionAtK>=0&&summary.meanPrecisionAtK<=1);
+  assert.ok(summary.meanRecallAtK>=0&&summary.meanRecallAtK<=1);
+  assert.ok(summary.meanReciprocalRank>=0&&summary.meanReciprocalRank<=1);
+  assert.ok(summary.meanNdcgAtK>=0&&summary.meanNdcgAtK<=1);
+});
+
+test("search relevance evaluation rejects empty or malformed benchmark cases", async () => {
+  const response=await app.inject({method:"POST",url:"/api/v1/search/evaluate",headers:{authorization:`Bearer ${tokenA}`},payload:{cases:[]}});
+  assert.equal(response.statusCode,400);
+});
