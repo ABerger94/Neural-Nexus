@@ -41,6 +41,7 @@ export default function App() {
   const [graphQuery,setGraphQuery] = useState("");
   const [graphType,setGraphType] = useState("all");
   const [focusId,setFocusId] = useState<string|null>(null);
+  const [relationshipReview,setRelationshipReview] = useState<{edgeId:string;source:Memory|null;target:Memory|null;loading:boolean}|null>(null);
 
   const loadMemories = useCallback(async (q = "", signal?: AbortSignal) => {
     const response = await fetch(`${API}/api/memories?q=${encodeURIComponent(q)}`, { signal });
@@ -213,9 +214,20 @@ export default function App() {
     const r=await fetch("/api/relationships",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sourceId,targetId,label:label.trim()||"related to"})});
     if(!r.ok)throw new Error("Connection could not be created");await refresh();setNotice("Knowledge connection created");
   }
+  async function openRelationshipReview(edge:Graph["edges"][number]){
+    const sourceNode=graph.nodes.find(n=>n.id===edge.source),targetNode=graph.nodes.find(n=>n.id===edge.target);
+    const source=memories.find(m=>m.id===edge.source)??null,target=memories.find(m=>m.id===edge.target)??null;
+    setRelationshipReview({edgeId:edge.id,source,target,loading:!source||!target});
+    const fetchMissing=async(id:string,nodeTitle:string)=>memories.find(m=>m.id===id)??(await fetch(`/api/memories?q=${encodeURIComponent(nodeTitle)}`).then(r=>r.ok?r.json():null).then(d=>(d?.memories??[]).find((m:Memory)=>m.id===id)??null).catch(()=>null));
+    const [loadedSource,loadedTarget]=await Promise.all([
+      source?Promise.resolve(source):fetchMissing(edge.source,sourceNode?.title??""),
+      target?Promise.resolve(target):fetchMissing(edge.target,targetNode?.title??"")
+    ]);
+    setRelationshipReview(current=>current?.edgeId===edge.id?{...current,source:loadedSource,target:loadedTarget,loading:false}:current);
+  }
   async function reviewEdge(id:string,status:"accepted"|"rejected"){
     const r=await fetch(`/api/relationships/${id}/review`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status})});
-    if(!r.ok){setNotice("Unable to update relationship");return;}await refresh();setNotice(status==="accepted"?"Connection approved":"Connection rejected");
+    if(!r.ok){setNotice("Unable to update relationship");return;}setRelationshipReview(null);await refresh();setNotice(status==="accepted"?"Connection approved":"Connection denied");
   }
   function openSource(id:string,title:string){const found=memories.find(m=>m.id===id);if(found){setSelected(found);return;}void fetch(`/api/memories?q=${encodeURIComponent(title)}`).then(r=>r.ok?r.json():null).then(d=>{const match=(d?.memories??[]).find((m:Memory)=>m.id===id)|| (d?.memories??[]).find((m:Memory)=>m.title===title);if(match)setSelected(match);else setNotice("Source memory is unavailable");}).catch(()=>setNotice("Source memory is unavailable"));}
   const titleMap:Record<Tab,string>={"Overview":"Your cognitive workspace","Memories":"Memory library","Add knowledge":"Add knowledge","Knowledge Graph":"Knowledge graph","Ask Nexus":"Ask Nexus","Agents":"Connected agents"};
@@ -271,7 +283,26 @@ export default function App() {
           <div className="graph-legend">{graphTypes.map(t=><button key={t} className={graphType===t?"selected":""} onClick={()=>setGraphType(graphType===t?"all":t)}><i style={{background:typeColor(t)}}/>{t}</button>)}</div>
           <div className="graph-workspace"><div className="graph-canvas"><ReactFlow nodes={nodes} edges={edges} fitView fitViewOptions={{padding:.18,minZoom:.05,maxZoom:1.4}} minZoom={.05} maxZoom={2.2} onNodeClick={(_,node)=>{setFocusId(node.id);const m=memories.find(x=>x.id===node.id);if(m)setSelected(m);}} onPaneClick={()=>setFocusId(null)} onEdgeClick={(_,edge)=>{const item=graph.edges.find(e=>e.id===edge.id);if(item){const m=memories.find(x=>x.id===item.source);if(m)setSelected(m);}}}><Background color="#243b4e" gap={26} size={1}/><Controls/><MiniMap nodeColor={n=>typeColor(String(n.data.type??"fact"))} maskColor="#07111dcc"/></ReactFlow></div><aside className="graph-inspector"><span className="eyebrow">GRAPH INSPECTOR</span><h3>{focusId?graph.nodes.find(n=>n.id===focusId)?.title:"Explore a memory"}</h3><p>{focusId?`${visibleGraphNodes.filter(n=>n.id!==focusId&&connectedNodeIds.has(n.id)).length} visible connected memories highlighted. Select another node to explore its connections.`:"Choose a node to highlight every directly connected memory and relationship."}</p>{focusId&&<button className="button-secondary full-button" onClick={()=>{const m=memories.find(x=>x.id===focusId);if(m)setSelected(m);}}>Open memory details</button>}<div className="inspector-divider"/><small>RELATIONSHIPS NEEDING REVIEW</small><b className="pending-count">{pendingEdges.length}</b><span className="muted-copy">Suggested links are not confirmed until approved.</span></aside></div>
           <section className="surface-card suggestions-card"><div className="section-heading"><div><span className="eyebrow">RELATIONSHIP REVIEW</span><h3>Suggested connections</h3></div><span className="review-badge">{pendingEdges.length} pending</span></div>
-            {pendingEdges.length?pendingEdges.slice(0,12).map(edge=><div className="suggestion-row" key={edge.id}><div><b>{graph.nodes.find(n=>n.id===edge.source)?.title??"Memory"}</b><span>→ {edge.label} →</span><b>{graph.nodes.find(n=>n.id===edge.target)?.title??"Memory"}</b></div><div className="suggestion-actions"><button className="button-secondary" onClick={()=>void reviewEdge(edge.id,"rejected")}>Dismiss</button><button className="button-primary" onClick={()=>void reviewEdge(edge.id,"accepted")}>Approve</button></div></div>):<p className="empty-copy">No suggested connections are waiting for review.</p>}
+            {pendingEdges.length?pendingEdges.slice(0,12).map(edge=>{
+              const isOpen=relationshipReview?.edgeId===edge.id;
+              const sourceTitle=graph.nodes.find(n=>n.id===edge.source)?.title??"Memory";
+              const targetTitle=graph.nodes.find(n=>n.id===edge.target)?.title??"Memory";
+              return <div className={`suggestion-review-item ${isOpen?"is-open":""}`} key={edge.id}>
+                <button className="suggestion-row suggestion-row-trigger" aria-expanded={isOpen} onClick={()=>isOpen?setRelationshipReview(null):void openRelationshipReview(edge)}>
+                  <span className="suggestion-pair"><b>{sourceTitle}</b><span>→ {edge.label} →</span><b>{targetTitle}</b></span>
+                  <span className="suggestion-open-hint">{isOpen?"Close review":"Review memories"} <span>{isOpen?"−":"＋"}</span></span>
+                </button>
+                {isOpen&&<div className="relationship-detail">
+                  <div className="relationship-detail-heading"><div><span className="eyebrow">PROPOSED RELATIONSHIP</span><p><b>{sourceTitle}</b> <span>— {edge.label} —</span> <b>{targetTitle}</b></p></div><span className="review-badge">Awaiting decision</span></div>
+                  {relationshipReview.loading&&<p className="relationship-loading">Loading the full memory records…</p>}
+                  <div className="relationship-memory-grid">
+                    <article className="relationship-memory"><span className="eyebrow">MEMORY A</span><h4>{relationshipReview.source?.title??sourceTitle}</h4><p>{relationshipReview.source?.content??(relationshipReview.loading?"":"Full memory content is unavailable in the current library results.")}</p>{relationshipReview.source&&<small>{relationshipReview.source.type} · {relationshipReview.source.source||"Unknown source"}</small>}</article>
+                    <article className="relationship-memory"><span className="eyebrow">MEMORY B</span><h4>{relationshipReview.target?.title??targetTitle}</h4><p>{relationshipReview.target?.content??(relationshipReview.loading?"":"Full memory content is unavailable in the current library results.")}</p>{relationshipReview.target&&<small>{relationshipReview.target.type} · {relationshipReview.target.source||"Unknown source"}</small>}</article>
+                  </div>
+                  <div className="relationship-detail-footer"><span>Review both memories before confirming this connection.</span><div className="suggestion-actions"><button className="button-secondary" onClick={()=>void reviewEdge(edge.id,"rejected")}>Deny suggestion</button><button className="button-primary" onClick={()=>void reviewEdge(edge.id,"accepted")}>Approve connection</button></div></div>
+                </div>}
+              </div>;
+            }):<p className="empty-copy">No suggested connections are waiting for review.</p>}
           </section>
         </section>}
 
