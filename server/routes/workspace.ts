@@ -3,6 +3,7 @@ import {randomUUID,timingSafeEqual} from "node:crypto";
 import {z} from "zod";
 import {db} from "../db.js";
 import {aiConfigured,chatConfigured,activeEmbedding,embedMemory,embedTexts,cosine,chatJson,providerDiagnostics} from "../ai.js";
+import {registerEntityRoutes,resolveOrCreateEntity,linkMemoryEntity} from "../entities.js";
 type Req=FastifyRequest & {agentId?:string};
 const parse=<T,>(s:string,f:T):T=>{try{return JSON.parse(s) as T}catch{return f}};
 const present=(r:any)=>({id:r.id,type:r.type,title:r.title,content:r.content,tags:parse<string[]>(r.tags_json,[]),source:r.source,agentId:r.agent_id,externalId:r.external_id,confidence:r.confidence,metadata:parse<Record<string,unknown>>(r.metadata_json,{}),status:r.status??"active",createdAt:r.created_at,updatedAt:r.updated_at});
@@ -50,10 +51,12 @@ async function hybridSearch(agent:string,query:string,limit:number){
  const results=reranked.slice(0,limit);
  return {mode:semantic.length?(lexical.length?"hybrid":"semantic"):"keyword",results:results.map(x=>({...present(x.row),relevance:Number(x.rerankScore.toFixed(5)),fusionScore:Number(x.score.toFixed(5)),keywordRank:x.keywordRank,semanticScore:x.semanticScore===null?null:Number(x.semanticScore.toFixed(4)),termCoverage:Number(x.coverage.toFixed(3))}))};
 }
-const EXTRACT_PROMPT="Extract durable facts, preferences, decisions, entities and project context from the text. Ignore transient chatter. Do not invent facts; preserve uncertainty.\nReturn JSON in exactly this shape: {\"memories\":[{\"type\":\"fact|preference|decision|project|person|procedure|event|goal|observation|outcome|correction\",\"title\":\"short descriptive title\",\"content\":\"the full fact in one or two sentences\",\"tags\":[\"topic\"],\"confidence\":0.0}],\"relationships\":[{\"from\":0,\"to\":1,\"label\":\"short relationship label\",\"confidence\":0.0}]}\nIn relationships, from and to are zero-based indexes into the memories array you returned. Only link memories that are genuinely related.";
+const EXTRACT_PROMPT="Extract durable facts, preferences, decisions, entities and project context from the text. Ignore transient chatter. Do not invent facts; preserve uncertainty.\nReturn JSON with memories:[{type,title,content,tags,confidence}], relationships:[{from,to,label,confidence}], entities:[{name,type,description,aliases}], and mentions:[{memoryIndex,entityIndex,mention,role,confidence}]. Entity types should be person, organization, project, product, technology, place, event, concept, or other. Use canonical entity names consistently; put nicknames and alternate spellings in aliases. Each mention must reference a valid zero-based memoryIndex and entityIndex. Only extract entities explicitly supported by the source and only link a mention to the memory that supports it. Do not infer relationships between entities.";
 type ExtractedMemory={type:string,title:string,content:string,tags:string[],confidence:number};
 type ExtractedRelationship={from:number,to:number,label:string,confidence:number};
-function normalizeExtraction(raw:any):{memories:ExtractedMemory[],relationships:ExtractedRelationship[]}{
+type ExtractedEntity={name:string,type:string,description?:string,aliases:string[],confidence:number};
+type ExtractedMention={memoryIndex:number,entityIndex:number,mention:string,role:string,confidence:number};
+function normalizeExtraction(raw:any):{memories:ExtractedMemory[],relationships:ExtractedRelationship[],entities:ExtractedEntity[],mentions:ExtractedMention[]}{
  const clamp=(v:unknown)=>{const n=Number(v);return Number.isFinite(n)?Math.max(0,Math.min(1,n)):0.5};
  const memories:ExtractedMemory[]=[];
  for(const m of (Array.isArray(raw?.memories)?raw.memories:[])){
@@ -70,7 +73,22 @@ function normalizeExtraction(raw:any):{memories:ExtractedMemory[],relationships:
   if(from<0||to<0||from===to||from>=memories.length||to>=memories.length)continue;
   relationships.push({from,to,label:(String(r?.label??r?.relation??r?.relationship??"related to").trim()||"related to").slice(0,100),confidence:clamp(r?.confidence)});
  }
- return {memories,relationships};
+ const entities:ExtractedEntity[]=[];
+ for(const e of (Array.isArray(raw?.entities)?raw.entities:[])){
+  if(entities.length>=300)break;
+  const name=String(e?.name??e?.canonical_name??"").trim(),type=String(e?.type??e?.entity_type??"concept").trim().toLowerCase();
+  if(!name||!type)continue;
+  const aliases:string[]=Array.isArray(e?.aliases)?Array.from(new Set<string>(e.aliases.map((a:unknown)=>String(a).trim()).filter((a:string)=>Boolean(a)))).slice(0,20):[];
+  entities.push({name:name.slice(0,240),type:type.slice(0,60),description:e?.description?String(e.description).slice(0,2000):undefined,aliases,confidence:clamp(e?.confidence)});
+ }
+ const mentions:ExtractedMention[]=[];
+ for(const m of (Array.isArray(raw?.mentions)?raw.mentions:[])){
+  const memoryIndex=Number(m?.memoryIndex??m?.memory_index),entityIndex=Number(m?.entityIndex??m?.entity_index);
+  if(!Number.isInteger(memoryIndex)||!Number.isInteger(entityIndex)||memoryIndex<0||memoryIndex>=memories.length||entityIndex<0||entityIndex>=entities.length)continue;
+  const mention=String(m?.mention??entities[entityIndex].name).trim();if(!mention)continue;
+  mentions.push({memoryIndex,entityIndex,mention:mention.slice(0,240),role:String(m?.role??"mentioned").slice(0,80),confidence:clamp(m?.confidence)});
+ }
+ return {memories,relationships,entities,mentions};
 }
 async function groundedAnswer(agent:string|null,query:string,limit:number):Promise<{answer:string,caveats?:string[],sources:{id:string,title:string}[]}>{
  let rows:any[]=[];const scope=agent?" AND (m.agent_id=? OR json_extract(m.metadata_json,'$.shared')=1)":"",scopeParams:any[]=agent?[agent]:[];
@@ -172,7 +190,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
   if(!job)return reply.code(404).send({error:"not_found"});
   if(job.status==="approved")return {ok:true,alreadyApproved:true,created:0};
   if(job.status!=="review")return reply.code(409).send({error:"invalid_state",status:job.status});
-  const result=JSON.parse(job.result_json??"{}") as {memories:any[],relationships:any[]};
+  const result=JSON.parse(job.result_json??"{}") as {memories:any[],relationships:any[],entities?:any[],mentions?:any[]};
   const candidateSchema=z.object({sourceIndex:z.number().int().min(0).max(199),type:z.string().min(1).max(60),title:z.string().trim().min(1).max(300),content:z.string().trim().min(1).max(50000),tags:z.array(z.string().max(80)).max(40),confidence:z.number().min(0).max(1)});
   const body=z.object({candidates:z.array(candidateSchema).max(200)}).optional().safeParse(req.body??{});
   if(!body.success)return reply.code(400).send({error:"validation_error",details:body.error.flatten()});
@@ -195,11 +213,23 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
         if(inserted.changes)relationships++;
       }
     }
+    const extractedEntities=result.entities??[];
+    const entityIds=new Map<number,string>();
+    for(let i=0;i<extractedEntities.length;i++){
+      const entity=extractedEntities[i],supported=(result.mentions??[]).some((m:any)=>m.entityIndex===i&&ids.has(m.memoryIndex));
+      if(!supported)continue;
+      entityIds.set(i,resolveOrCreateEntity(job.source_agent,{name:String(entity.name),type:String(entity.type??"concept"),description:entity.description,aliases:Array.isArray(entity.aliases)?entity.aliases:[],confidence:Number(entity.confidence??0.8)}).id);
+    }
+    let entityLinks=0;
+    for(const mention of result.mentions??[]){
+      const memoryId=ids.get(mention.memoryIndex),entityId=entityIds.get(mention.entityIndex);
+      if(memoryId&&entityId){linkMemoryEntity(memoryId,entityId,String(mention.mention??""),String(mention.role??"mentioned"),Number(mention.confidence??0.8),jobId);entityLinks++;}
+    }
     db.prepare("UPDATE extraction_jobs SET status='approved',updated_at=? WHERE id=? AND status='review'").run(new Date().toISOString(),jobId);
-    return {ids:[...ids.values()],relationships};
+    return {ids:[...ids.values()],relationships,entities:entityIds.size,entityLinks};
   })();
   for(const id of saved.ids){const row=db.prepare("SELECT title,content FROM memories WHERE id=?").get(id) as any;if(row)await index(job.source_agent,id,row.title,row.content);}
-  return {ok:true,created:saved.ids.length,relationships:saved.relationships,rejected:(result.memories??[]).length-saved.ids.length};
+  return {ok:true,created:saved.ids.length,relationships:saved.relationships,entities:saved.entities,entityLinks:saved.entityLinks,rejected:(result.memories??[]).length-saved.ids.length};
  });
  app.post("/api/extract/:jobId/reject",async(req,reply)=>{
   const {jobId}=req.params as {jobId:string};
@@ -239,4 +269,5 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
  app.post("/api/answer",async(req,reply)=>{const b=z.object({query:z.string().min(1).max(2000),limit:z.number().int().min(1).max(20).default(10)}).safeParse(req.body);if(!b.success)return reply.code(400).send({error:"validation_error"});return groundedAnswer(null,b.data.query,b.data.limit);});
  app.post("/api/v1/recall/answer",async(req,reply)=>{const agent=(req as Req).agentId!;const b=z.object({query:z.string().min(1).max(2000),limit:z.number().int().min(1).max(20).default(10)}).safeParse(req.body);if(!b.success)return reply.code(400).send({error:"validation_error"});return groundedAnswer(agent,b.data.query,b.data.limit);});
  app.get("/api/v1/agents",async req=>{const agent=(req as Req).agentId!;return {agents:db.prepare("SELECT agent_id id,COUNT(*) memoryCount,MAX(updated_at) lastActive FROM memories WHERE agent_id=? GROUP BY agent_id").all(agent)}});
+ await registerEntityRoutes(app);
 }

@@ -71,4 +71,32 @@ END;
 INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
 `);
 try { db.exec("ALTER TABLE memory_versions ADD COLUMN changes_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* already migrated */ }
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS entities (
+ id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, entity_type TEXT NOT NULL,
+ canonical_name TEXT NOT NULL, normalized_name TEXT NOT NULL,
+ description TEXT, properties_json TEXT NOT NULL DEFAULT '{}',
+ confidence REAL NOT NULL DEFAULT 0.8, status TEXT NOT NULL DEFAULT 'active',
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(agent_id,entity_type,normalized_name)
+);
+CREATE TABLE IF NOT EXISTS entity_aliases (
+ id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, entity_type TEXT NOT NULL,
+ entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+ alias TEXT NOT NULL, normalized_alias TEXT NOT NULL, created_at TEXT NOT NULL,
+ UNIQUE(agent_id,entity_type,normalized_alias)
+);
+CREATE TABLE IF NOT EXISTS memory_entities (
+ id TEXT PRIMARY KEY, memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+ mention_text TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'mentioned',
+ confidence REAL NOT NULL DEFAULT 0.8, extraction_job_id TEXT,
+ created_at TEXT NOT NULL, UNIQUE(memory_id,entity_id,mention_text)
+);
+CREATE INDEX IF NOT EXISTS entities_agent_idx ON entities(agent_id,entity_type,canonical_name);
+CREATE INDEX IF NOT EXISTS entity_alias_lookup_idx ON entity_aliases(agent_id,entity_type,normalized_alias);
+CREATE INDEX IF NOT EXISTS memory_entities_entity_idx ON memory_entities(entity_id,memory_id);
+CREATE INDEX IF NOT EXISTS memory_entities_memory_idx ON memory_entities(memory_id,entity_id);
+`);
 export function closeDatabase(){ db.close(); }
