@@ -139,7 +139,7 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
   const q=z.object({limit:z.coerce.number().int().min(1).max(100).default(40),threshold:z.coerce.number().min(0.5).max(0.98).default(0.78)}).safeParse(req.query);
   if(!q.success)return reply.code(400).send({error:"validation_error"});
   const rows=db.prepare("SELECT * FROM memories WHERE status='active' ORDER BY updated_at DESC LIMIT 3000").all() as any[];
-  const normalize=(value:string)=>value.normalize("NFKC").toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu," ").trim().replace(/\\s+/g," ");
+  const normalize=(value:string)=>value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/\s+/g," ");
   const tokens=(value:string)=>new Set(normalize(value).split(" ").filter(x=>x.length>1));
   const similarity=(a:Set<string>,b:Set<string>)=>{if(!a.size&&!b.size)return 1;let common=0;for(const token of a)if(b.has(token))common++;return common/(a.size+b.size-common);};
   const prepared=rows.map(row=>({...row,nTitle:normalize(row.title),nContent:normalize(row.content),tokens:tokens(row.title+" "+row.content+" "+parse<string[]>(row.tags_json,[]).join(" "))}));
