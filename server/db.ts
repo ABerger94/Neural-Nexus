@@ -2,47 +2,35 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 
-const databasePath = process.env.DATABASE_PATH ?? "./data/neural-nexus.sqlite";
-fs.mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
-
-export const db = new Database(databasePath);
+const file = process.env.DATABASE_PATH ?? "./data/neural-nexus.sqlite";
+fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+export const db = new Database(file);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
-
 db.exec(`
-  CREATE TABLE IF NOT EXISTS memories (
-    id TEXT PRIMARY KEY,
-    type TEXT NOT NULL DEFAULT 'memory',
-    title TEXT NOT NULL,
-    content TEXT NOT NULL,
-    tags_json TEXT NOT NULL DEFAULT '[]',
-    source TEXT NOT NULL,
-    agent_id TEXT NOT NULL,
-    external_id TEXT,
-    confidence REAL,
-    metadata_json TEXT NOT NULL DEFAULT '{}',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE(agent_id, external_id)
-  );
-
-  CREATE TABLE IF NOT EXISTS relationships (
-    id TEXT PRIMARY KEY,
-    source_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
-    target_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
-    relationship TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'suggested',
-    created_at TEXT NOT NULL,
-    CHECK(source_id <> target_id)
-  );
-
-  CREATE INDEX IF NOT EXISTS memories_updated_idx ON memories(updated_at DESC);
-  CREATE INDEX IF NOT EXISTS memories_agent_idx ON memories(agent_id);
-  CREATE INDEX IF NOT EXISTS relationships_source_idx ON relationships(source_id);
-  CREATE INDEX IF NOT EXISTS relationships_target_idx ON relationships(target_id);
+CREATE TABLE IF NOT EXISTS memories (
+ id TEXT PRIMARY KEY, type TEXT NOT NULL DEFAULT 'memory', title TEXT NOT NULL, content TEXT NOT NULL,
+ tags_json TEXT NOT NULL DEFAULT '[]', source TEXT NOT NULL, agent_id TEXT NOT NULL, external_id TEXT,
+ confidence REAL, metadata_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS memories_agent_external_idx ON memories(agent_id,external_id) WHERE external_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS relationships (
+ id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ target_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE, relationship TEXT NOT NULL,
+ created_by TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'suggested', confidence REAL NOT NULL DEFAULT 0.5,
+ created_at TEXT NOT NULL, CHECK(source_id <> target_id), UNIQUE(source_id,target_id,relationship)
+);
+CREATE TABLE IF NOT EXISTS embedding_cache (
+ memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+ provider TEXT NOT NULL, model TEXT NOT NULL, vector_json TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS extraction_jobs (
+ id TEXT PRIMARY KEY, source_agent TEXT NOT NULL, source_ref TEXT, input_text TEXT NOT NULL,
+ status TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memories_updated_idx ON memories(updated_at DESC);
+CREATE INDEX IF NOT EXISTS memories_agent_idx ON memories(agent_id);
+CREATE INDEX IF NOT EXISTS relationships_source_idx ON relationships(source_id);
+CREATE INDEX IF NOT EXISTS relationships_target_idx ON relationships(target_id);
 `);
-
-export function closeDatabase() {
-  db.close();
-}
+export function closeDatabase(){ db.close(); }

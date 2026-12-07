@@ -1,47 +1,33 @@
-import { useEffect, useState } from "react";
-
-type Memory = { id: string; title: string; content: string; tags: string[]; source: string; updatedAt: string };
-const API = "http://127.0.0.1:4317";
-
-export default function App() {
-  const [memories, setMemories] = useState<Memory[]>([]);
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("Connecting to local knowledge store");
-  const [selected, setSelected] = useState<Memory | null>(null);
-
-  async function load(q = "") {
-    try {
-      const response = await fetch(`${API}/api/memories?q=${encodeURIComponent(q)}`);
-      if (!response.ok) throw new Error("API unavailable");
-      const data = await response.json();
-      setMemories(data.memories ?? []);
-      setStatus("Local database connected");
-    } catch {
-      setStatus("API not connected — start the backend with npm run dev");
-    }
-  }
-
-  useEffect(() => { void load(); }, []);
-
-  return (
-    <main className="shell">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">N</span><div><b>NEURAL NEXUS</b><small>PERSONAL KNOWLEDGE SYSTEM</small></div></div>
-        <div className="nav-label">WORKSPACE</div>
-        <button className="nav-item active">◈ <span>Knowledge</span></button>
-        <button className="nav-item" onClick={() => setStatus("Agent API is available at /api/v1")}>⌘ <span>Connected agents</span></button>
-        <div className="sidebar-bottom"><span className="pulse" /> Local-first workspace</div>
-      </aside>
-      <section className="main">
-        <header className="topbar"><div><span className="eyebrow">YOUR SECOND BRAIN</span><h1>Knowledge</h1></div><div className="connection"><i /> {status}</div></header>
-        <section className="hero"><div><span className="eyebrow">NEURAL NEXUS / MEMORY</span><h2>Your knowledge,<br/><em>connected.</em></h2><p>A shared memory layer for your ideas, projects, and AI agents.</p></div><div className="hero-orbit"><div className="orbit o1"/><div className="orbit o2"/><div className="core">N</div><span className="node n1"/><span className="node n2"/><span className="node n3"/></div></section>
-        <div className="section-head"><div><span className="eyebrow">MEMORY INDEX</span><h2>Knowledge base <small>{memories.length}</small></h2></div><div className="search"><span>⌕</span><input value={query} onChange={e => {setQuery(e.target.value); void load(e.target.value);}} placeholder="Search your memories..." /></div></div>
-        <div className="memory-grid">
-          {memories.map(memory => <button className="memory-card" key={memory.id} onClick={() => setSelected(memory)}><span className="card-type">MEMORY / {memory.source.toUpperCase()}</span><h3>{memory.title}</h3><p>{memory.content}</p><div className="tags">{memory.tags.map(tag => <span key={tag}>{tag}</span>)}</div></button>)}
-          {memories.length === 0 && <div className="empty"><div className="empty-icon">✳</div><h3>Your knowledge graph starts here.</h3><p>Capture an idea manually or connect an AI agent to begin building shared memory.</p><button onClick={() => setStatus("Use POST /api/v1/memories to send your first memory.")}>Explore agent API</button></div>}
-        </div>
-      </section>
-      {selected && <div className="overlay" onClick={() => setSelected(null)}><article className="detail" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><span className="eyebrow">MEMORY DETAIL</span><h2>{selected.title}</h2><p>{selected.content}</p><div className="tags">{selected.tags.map(t => <span key={t}>{t}</span>)}</div><small>Source: {selected.source}</small></article></div>}
-    </main>
-  );
+import {useCallback,useEffect,useMemo,useState} from "react";
+import type {FormEvent} from "react";
+import {ReactFlow,Background,Controls,MiniMap,MarkerType, type Edge,type Node} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+type Memory={id:string,title:string,content:string,type:string,tags:string[],source:string,agentId:string,status:string,updatedAt:string,confidence?:number};
+type Graph={nodes:{id:string,title:string,type:string,source:string}[],edges:{id:string,source:string,target:string,label:string,status:string}[]};
+const API="";
+export default function App(){
+ const [memories,setMemories]=useState<Memory[]>([]),[query,setQuery]=useState(""),[tab,setTab]=useState("Memories"),[selected,setSelected]=useState<Memory|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[graph,setGraph]=useState<Graph>({nodes:[],edges:[]}),[stats,setStats]=useState<any>({});
+ const [title,setTitle]=useState(""),[content,setContent]=useState(""),[tags,setTags]=useState(""),[editing,setEditing]=useState(false),[editTitle,setEditTitle]=useState(""),[editContent,setEditContent]=useState("");
+ const [extractText,setExtractText]=useState(""),[extraction,setExtraction]=useState<any>(null),[question,setQuestion]=useState(""),[answer,setAnswer]=useState<any>(null);
+ const load=useCallback(async(q=query)=>{try{const r=await fetch(`${API}/api/memories?q=${encodeURIComponent(q)}`);const d=await r.json();setMemories(d.memories??[]);setNotice("Local knowledge store connected");}catch{setNotice("Backend unavailable — run npm run dev");}},[query]);
+ const refresh=useCallback(async()=>{await load();try{const [g,s]=await Promise.all([fetch("/api/graph").then(r=>r.json()),fetch("/api/stats").then(r=>r.json())]);setGraph(g);setStats(s);}catch{}},[load]);
+ useEffect(()=>{void refresh()},[refresh]);
+ const nodes=useMemo<Node[]>(()=>graph.nodes.map((n,i)=>({id:n.id,position:{x:(i%5)*220+40,y:Math.floor(i/5)*150+40},data:{label:n.title},style:{background:"#132536",color:"#e7f3fa",border:"1px solid #39748a",borderRadius:12,padding:12,width:180,fontSize:12}})),[graph]);
+ const edges=useMemo<Edge[]>(()=>graph.edges.map(e=>({id:e.id,source:e.source,target:e.target,label:e.label,markerEnd:{type:MarkerType.ArrowClosed},style:{stroke:"#4d9bb0"},labelStyle:{fill:"#9fb9c9",fontSize:10}})),[graph]);
+ async function capture(e:FormEvent){e.preventDefault();setBusy(true);try{const r=await fetch("/api/memories",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title,content,tags:tags.split(",").map(x=>x.trim()).filter(Boolean),source:"manual",metadata:{capturedIn:"Neural Nexus"}})});if(!r.ok)throw new Error("Capture failed");setTitle("");setContent("");setTags("");setNotice("Memory captured");await refresh();setTab("Memories");}catch(e){setNotice(String(e))}finally{setBusy(false)}}
+ async function extract(){setBusy(true);try{const r=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:extractText,source:"manual"})});const d=await r.json();if(!r.ok)throw new Error(d.message??"Extraction failed");setExtraction(d);setNotice("Review extracted memories before saving");}catch(e){setNotice(String(e))}finally{setBusy(false)}}
+ async function approve(){if(!extraction)return;await fetch(`/api/extract/${extraction.jobId}/approve`,{method:"POST"});setExtraction(null);setExtractText("");await refresh();setNotice("Approved extracted memories saved");}
+ async function ask(){setBusy(true);try{const r=await fetch("/api/v1/recall/answer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:question})});const d=await r.json();if(!r.ok)throw new Error(d.message??"Reasoning unavailable");setAnswer(d);}catch(e){setNotice(String(e))}finally{setBusy(false)}}
+ async function saveEdit(){if(!selected)return;const r=await fetch(`/api/memories/${selected.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:editTitle,content:editContent})});if(!r.ok){setNotice("Unable to update memory");return;}setEditing(false);setSelected(null);await refresh();setNotice("Memory updated");}
+ async function reviewEdge(id:string,status:"accepted"|"rejected"){const r=await fetch(`/api/relationships/${id}/review`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status})});if(r.ok)await refresh();}
+ async function remove(id:string){if(!confirm("Permanently delete this memory?"))return;await fetch(`/api/memories/${id}`,{method:"DELETE"});setSelected(null);await refresh();}
+ return <div className="app"><aside className="sidebar"><div className="brand"><div className="logo">N</div><div><b>NEURAL NEXUS</b><small>COGNITIVE WORKSPACE</small></div></div><div className="nav-caption">YOUR KNOWLEDGE</div>{["Memories","Capture","Extract","Knowledge Graph","Ask Nexus","Agents"].map((x)=><button className={tab===x?"nav active":"nav"} onClick={()=>setTab(x)} key={x}>{x==="Memories"?"◈":x==="Capture"?"＋":x==="Extract"?"✧":x==="Knowledge Graph"?"⌘":x==="Ask Nexus"?"◎":"⇄"}<span>{x}</span></button>)}<div className="side-foot"><i/> Local database<br/><small>{notice}</small></div></aside><main className="main"><header className="top"><div><small>PERSONAL COGNITIVE SYSTEM</small><h1>{tab}</h1></div><div className="status"><i/>{notice||"Connecting"}</div></header><section className="stats"><div><small>MEMORIES</small><b>{stats.memories??memories.length}</b></div><div><small>CONNECTIONS</small><b>{stats.relationships??graph.edges.length}</b></div><div><small>EMBEDDED</small><b>{stats.embedded??0}</b></div><div><small>AI ENGINE</small><b className="ai">{stats.aiConfigured?"ONLINE":"NOT CONFIGURED"}</b></div></section>
+ {tab==="Memories"&&<><div className="toolbar"><div><small>MEMORY INDEX</small><h2>Everything worth remembering</h2></div><input placeholder="Search memories..." value={query} onChange={e=>{setQuery(e.target.value);void load(e.target.value)}}/></div><div className="cards">{memories.map(m=><button className="memory" key={m.id} onClick={()=>setSelected(m)}><small>{m.type.toUpperCase()} · {m.source}</small><h3>{m.title}</h3><p>{m.content}</p><div className="tags">{m.tags.map(t=><span key={t}>{t}</span>)}</div><footer>{new Date(m.updatedAt).toLocaleDateString()} <span>{m.status}</span></footer></button>)}{!memories.length&&<div className="empty"><h2>Your second brain is ready.</h2><p>Capture a memory, connect an agent, or extract knowledge from a conversation.</p><button onClick={()=>setTab("Capture")}>Capture your first memory</button></div>}</div></>}
+ {tab==="Capture"&&<section className="panel"><small>MANUAL MEMORY CAPTURE</small><h2>Save something worth keeping.</h2><form onSubmit={capture}><label>Title<input required value={title} onChange={e=>setTitle(e.target.value)} placeholder="A useful decision, fact, idea..." /></label><label>Memory<textarea required rows={7} value={content} onChange={e=>setContent(e.target.value)} placeholder="Write the context. Preserve nuance and details." /></label><label>Tags<input value={tags} onChange={e=>setTags(e.target.value)} placeholder="project, preference, idea (comma separated)" /></label><button disabled={busy}>Save memory</button></form></section>}
+ {tab==="Extract"&&<section className="panel"><small>AI-ASSISTED INGESTION</small><h2>Turn conversations into durable knowledge.</h2><p>Paste a conversation or notes. AI proposes facts and links; nothing is stored until you approve it.</p><textarea rows={10} value={extractText} onChange={e=>setExtractText(e.target.value)} placeholder="Paste conversation, meeting notes, or agent context..." /><button disabled={busy||extractText.length<20} onClick={()=>void extract()}>Extract candidate memories</button>{extraction&&<div className="review"><h3>Review {extraction.memories?.length??0} proposed memories</h3>{extraction.memories?.map((m:any,i:number)=><article key={i}><b>{m.title}</b><p>{m.content}</p><small>{m.type} · confidence {m.confidence}</small></article>)}<button onClick={()=>void approve()}>Approve and save all</button></div>}</section>}
+ {tab==="Knowledge Graph"&&<section className="graph-panel"><div className="graph-head"><div><small>RELATIONSHIP MAP</small><h2>How your knowledge connects</h2></div><span>{graph.nodes.length} nodes · {graph.edges.length} links</span></div><div className="graph"><ReactFlow nodes={nodes} edges={edges} fitView onNodeClick={(_,n)=>{const m=memories.find(x=>x.id===n.id);if(m)setSelected(m)}}><Background color="#263e50" gap={22}/><Controls/><MiniMap nodeColor="#397f94" maskColor="#07101bbf"/></ReactFlow></div><div className="suggestions"><h3>Suggested connections awaiting review</h3>{graph.edges.filter(e=>e.status==="suggested").map(e=><div className="suggestion" key={e.id}><span>{graph.nodes.find(n=>n.id===e.source)?.title} <b>→ {e.label} →</b> {graph.nodes.find(n=>n.id===e.target)?.title}</span><button onClick={()=>void reviewEdge(e.id,"accepted")}>Accept</button><button className="reject" onClick={()=>void reviewEdge(e.id,"rejected")}>Reject</button></div>)}{!graph.edges.some(e=>e.status==="suggested")&&<p>No suggested relationships pending review.</p>}</div></section>}
+ {tab==="Ask Nexus"&&<section className="panel"><small>CONTEXTUAL REASONING</small><h2>Ask your accumulated knowledge.</h2><p>Answers are grounded in stored memories and return source references. AI must be configured on the backend.</p><textarea rows={3} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="What have I decided about...?"/><button disabled={busy||!question.trim()} onClick={()=>void ask()}>Ask Neural Nexus</button>{answer&&<div className="answer"><h3>Response</h3><p>{answer.answer}</p>{answer.caveats?.map((c:string)=><small key={c}>Note: {c}</small>)}<h4>Sources</h4>{answer.sources?.map((s:any)=><button className="source" key={s.id} onClick={()=>{setTab("Memories");setQuery(s.title);void load(s.title)}}>{s.title}</button>)}</div>}</section>}
+ {tab==="Agents"&&<section className="panel"><small>CONNECTED AGENTS</small><h2>Shared memory API</h2><p>Agent authentication is server-side. Create a unique 32+ character secret per agent in AGENT_API_KEYS, then send it as a Bearer token.</p><pre>POST /api/v1/memories{"\n"}POST /api/v1/memories/batch{"\n"}POST /api/v1/recall{"\n"}POST /api/v1/recall/answer{"\n"}POST /api/v1/relationships</pre><h3>Registered activity</h3>{stats.agents?.map((a:any)=><article className="agent" key={a.id}><b>{a.id}</b><span>{a.memoryCount} memories</span></article>)}</section>}
+ {selected&&<div className="shade" onClick={()=>setSelected(null)}><article className="detail" onClick={e=>e.stopPropagation()}><button className="x" onClick={()=>setSelected(null)}>×</button><small>MEMORY DETAIL · {selected.source}</small>{editing?<><label>Edit title<input value={editTitle} onChange={e=>setEditTitle(e.target.value)}/></label><label>Edit content<textarea rows={8} value={editContent} onChange={e=>setEditContent(e.target.value)}/></label><button onClick={()=>void saveEdit()}>Save changes</button><button className="source" onClick={()=>setEditing(false)}>Cancel</button></>:<><h2>{selected.title}</h2><p>{selected.content}</p><div className="tags">{selected.tags.map(t=><span key={t}>{t}</span>)}</div><footer>Created by {selected.agentId} · {selected.status}</footer><button onClick={()=>{setEditTitle(selected.title);setEditContent(selected.content);setEditing(true)}}>Edit memory</button><button className="danger" onClick={()=>void remove(selected.id)}>Delete memory</button></>}</article></div>}
+ </main></div>
 }
