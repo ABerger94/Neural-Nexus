@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Graph, Memory } from "../types";
 import { typeColor } from "../types";
-export default function MemoryDrawer({ memory, memories, graph, onClose, onSave, onDelete, onConnect }: {
-  memory: Memory | null; memories: Memory[]; graph: Graph; onClose: () => void; onReviewAmendment:(id:string,status:"approved"|"rejected")=>Promise<void>; onRevert:(memoryId:string,versionId:string)=>Promise<void>; onMerge:(primaryId:string,duplicateId:string)=>Promise<void>;
+export default function MemoryDrawer({ memory, memories, graph, onClose, onSave, onDelete, onConnect, onReviewAmendment, onRevert, onMerge }: {
+  memory: Memory | null; memories: Memory[]; graph: Graph; onClose: () => void;
   onSave: (id:string, title:string, content:string) => Promise<void>; onDelete: (id:string) => Promise<void>;
   onConnect: (sourceId:string,targetId:string,label:string) => Promise<void>;
   onReviewAmendment: (id:string,status:"approved"|"rejected") => Promise<void>;
