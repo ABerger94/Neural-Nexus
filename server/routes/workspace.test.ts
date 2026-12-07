@@ -101,6 +101,34 @@ test("competing agent amendments are flagged as conflicts", async () => {
   assert.equal(second.json().conflictDetected, true);
 });
 
+test("explicitly shared memories can receive proposals from multiple agents", async () => {
+  const created = await app.inject({
+    method: "POST", url: "/api/v1/memories",
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Shared project fact", content: "The shared project uses a blue deployment environment.", metadata: { shared: true } }
+  });
+  assert.equal(created.statusCode, 201);
+  const sharedId = created.json().memoryId;
+  const visibleToB = await app.inject({
+    method: "GET", url: `/api/v1/memories/${sharedId}`,
+    headers: { authorization: `Bearer ${tokenB}` }
+  });
+  assert.equal(visibleToB.statusCode, 200);
+  const proposalB = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${sharedId}`,
+    headers: { authorization: `Bearer ${tokenB}` },
+    payload: { title: "Shared fact amended by B" }
+  });
+  const proposalA = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${sharedId}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Shared fact amended by A" }
+  });
+  assert.equal(proposalB.statusCode, 202);
+  assert.equal(proposalA.statusCode, 202);
+  assert.equal(proposalA.json().conflictDetected, true);
+});
+
 test("text search returns only the authenticated agent's memories", async () => {
   const response = await app.inject({
     method: "POST", url: "/api/v1/search",
