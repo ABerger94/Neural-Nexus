@@ -49,8 +49,9 @@ async function groundedAnswer(agent:string|null,query:string,limit:number):Promi
  if(aiConfigured()){try{const [q]=await embedTexts([query]);rows=(db.prepare("SELECT m.*,e.vector_json FROM memories m JOIN embedding_cache e ON e.memory_id=m.id WHERE m.status='active'"+scope).all(...scopeParams) as any[]).map(r=>({r,s:cosine(q,JSON.parse(r.vector_json))})).filter(x=>x.s>0.6).sort((a,b)=>b.s-a.s).slice(0,limit).map(x=>x.r);}catch(e){console.error("Answer recall fallback:",e)}}
  if(!rows.length){const terms=query.toLowerCase().split(/\W+/).filter(x=>x.length>2);const lscope=agent?"agent_id=? AND ":"";rows=(db.prepare("SELECT * FROM memories WHERE "+lscope+"status='active' ORDER BY updated_at DESC LIMIT 2000").all(...scopeParams) as any[]).map(r=>({r,s:terms.reduce((n:number,t:string)=>n+((`${r.title} ${r.content} ${r.tags_json}`.toLowerCase().split(t).length)-1),0)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,limit).map(x=>x.r);}
  if(!rows.length)return {answer:"I don't have relevant memories to answer that yet.",sources:[]};
- const result=await chatJson<{answer:string,caveats:string[]}>("Answer only from the supplied memory context. Distinguish known facts from uncertainty. Never invent missing personal details. Return JSON with answer and caveats.",JSON.stringify({question:query,memories:rows.map(present)}));
- return {...result,sources:rows.map(r=>({id:r.id,title:r.title}))};
+ const result=await chatJson<{answer:string,caveats?:unknown}>("Answer only from the supplied memory context. Distinguish known facts from uncertainty. Never invent missing personal details. Return JSON with answer (a string) and caveats (an array of strings).",JSON.stringify({question:query,memories:rows.map(present)}));
+ const caveats=Array.isArray(result.caveats)?result.caveats.map(c=>String(c)):(typeof result.caveats==="string"&&result.caveats.trim()?[result.caveats]:[]);
+ return {answer:result.answer,caveats,sources:rows.map(r=>({id:r.id,title:r.title}))};
 }
 export async function registerWorkspaceRoutes(app:FastifyInstance){
  app.addHook("preHandler",async(req,reply)=>{if(!req.url.startsWith("/api/v1/")){if(process.env.NODE_ENV==="production"&&req.url.startsWith("/api/"))return reply.code(404).send({error:"not_found"});return;}const id=authenticate(req as Req);if(!id)return reply.code(401).send({error:"unauthorized"});(req as Req).agentId=id;});
