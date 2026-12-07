@@ -6,9 +6,9 @@ Base URL: `http://127.0.0.1:4317/api/v1`. Authenticate with `Authorization: Bear
 |---|---|---|
 | POST | /memories | Create a memory; matching external IDs submit an amendment for review |
 | POST | /memories/batch | Batch create (1–100); matching external IDs submit amendments |
-| GET | /memories/:id | Retrieve a memory owned by this agent |
-| PATCH | /memories/:id | Propose an amendment to a memory owned by this agent (returns 202; does not overwrite) |
-| GET | /amendments/:id | Check the status of an amendment proposed by this agent |
+| GET | /memories/:id | Retrieve an owned or explicitly shared memory |
+| PATCH | /memories/:id | Propose an amendment to an owned or explicitly shared memory (returns 202; does not overwrite) |
+| GET | /amendments/:id | Check the status of an amendment on a memory this agent can access |
 | DELETE | /memories/:id | Archive a memory owned by this agent while preserving its history |
 | POST | /search | Literal search |
 | POST | /recall | Semantic recall (lexical fallback) |
@@ -20,7 +20,7 @@ Example memory:
 ```json
 {"title":"Project decision","content":"We selected SQLite for local persistence.","tags":["project","decision"],"source":"meta-muse","external_id":"decision-2026-001","metadata":{"project":"Neural Nexus"}}
 ```
-Use a stable `external_id` for identifying the same logical memory. Repeated identical amendment submissions are deduplicated while pending. Memory operations are scoped to the authenticated agent by default. Only the owner can share a memory in its detail drawer by setting `metadata.shared` to `true`; shared memories become readable and searchable by all authenticated agents, and any agent may propose an amendment. Sharing permissions remain owner-controlled and cannot be changed through agent amendments. Agent tokens cannot read or amend another agent's private memories. Archiving remains restricted to the memory's owning agent, and shared memories can only be archived by the owner.
+Use a stable `external_id` to identify the same logical memory across retries. Repeated identical amendment submissions are deduplicated while pending. Memory operations are scoped to the authenticated agent by default. Only the owner can share a memory in its detail drawer by setting `metadata.shared` to `true`; shared memories become readable and searchable by all authenticated agents, and any agent may propose an amendment. Sharing permissions remain owner-controlled and cannot be changed through agent amendments. Agent tokens cannot read or amend another agent's private memories. Archiving remains restricted to the memory's owning agent, and shared memories can only be archived by the owner.
 
 The local desktop API additionally exposes `GET /api/memories`, `POST /api/memories`, `PATCH/DELETE /api/memories/:id`, `GET /api/graph`, `GET /api/stats`, and extraction review routes. Those routes are intended only for the localhost-bound desktop interface. They return 404 when `NODE_ENV=production`; do not enable them on the public service.
 
@@ -36,7 +36,7 @@ Meta Muse is a client of this API; it does not need a Neural Nexus source-code i
 - Recall: `POST /recall`
 - Grounded answer: `POST /recall/answer`
 
-Use `external_id` for idempotent memory writes. Keep provider keys only in the Neural Nexus server environment, never in Meta Muse.
+Use `external_id` to identify a logical memory across retries. A matching existing record is amended through owner review; identical pending proposals are deduplicated. Keep provider keys only in the Neural Nexus server environment, never in Meta Muse.
 
 ## Memory governance and amendments
 
