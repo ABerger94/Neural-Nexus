@@ -541,3 +541,26 @@ test("extraction provider failures are persisted for diagnostics without exposin
     if(previousFlag===undefined)delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES=previousFlag;
   }
 });
+
+test("entity resolution canonicalizes names and aliases within an agent scope", async () => {
+  const created = await app.inject({ method: "POST", url: "/api/v1/entities", headers: { authorization: "Bearer " + tokenA }, payload: { name: "Neural Nexus", type: "project", aliases: ["Nexus"] } });
+  assert.equal(created.statusCode, 201);
+  const repeated = await app.inject({ method: "POST", url: "/api/v1/entities", headers: { authorization: "Bearer " + tokenA }, payload: { name: " neural   nexus ", type: "project" } });
+  assert.equal(repeated.statusCode, 200);
+  assert.equal(repeated.json().entity.id, created.json().entity.id);
+  const alias = await app.inject({ method: "POST", url: "/api/v1/entities", headers: { authorization: "Bearer " + tokenA }, payload: { name: "Nexus", type: "project" } });
+  assert.equal(alias.json().entity.id, created.json().entity.id);
+  const denied = await app.inject({ method: "GET", url: "/api/v1/entities/" + created.json().entity.id, headers: { authorization: "Bearer " + tokenB } });
+  assert.equal(denied.statusCode, 404);
+});
+
+test("memory entity links enforce memory and entity ownership", async () => {
+  const entity = await app.inject({ method: "POST", url: "/api/v1/entities", headers: { authorization: "Bearer " + tokenA }, payload: { name: "Silver Observatory", type: "place" } });
+  const linked = await app.inject({ method: "POST", url: "/api/v1/memories/" + memoryA + "/entities", headers: { authorization: "Bearer " + tokenA }, payload: { entityId: entity.json().entity.id, mention: "silver observatory", role: "location" } });
+  assert.equal(linked.statusCode, 201);
+  const listed = await app.inject({ method: "GET", url: "/api/v1/memories/" + memoryA + "/entities", headers: { authorization: "Bearer " + tokenA } });
+  assert.equal(listed.statusCode, 200);
+  assert.equal(listed.json().entities[0].name, "Silver Observatory");
+  const denied = await app.inject({ method: "GET", url: "/api/v1/memories/" + memoryA + "/entities", headers: { authorization: "Bearer " + tokenB } });
+  assert.equal(denied.statusCode, 404);
+});
