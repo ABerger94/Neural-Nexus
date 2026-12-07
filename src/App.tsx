@@ -21,6 +21,8 @@ export default function App() {
   const [query,setQuery] = useState("");
   const [graph,setGraph] = useState<Graph>({nodes:[],edges:[]});
   const [stats,setStats] = useState<Stats>({});
+  const [health,setHealth] = useState<any>(null);
+  const [duplicatePairs,setDuplicatePairs] = useState<any[]>([]);
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
   const [connected,setConnected] = useState(false);
@@ -51,7 +53,7 @@ export default function App() {
   },[]);
   const refresh = useCallback(async () => {
     try {
-      const [memoryResponse,graphResponse,statsResponse] = await Promise.all([
+      const [memoryResponse,graphResponse,statsResponse,healthResponse,duplicatesResponse] = await Promise.all([
         fetch(`${API}/api/memories?q=${encodeURIComponent(query)}`),
         fetch("/api/graph?limit=350"),
         fetch("/api/stats")
@@ -272,6 +274,18 @@ export default function App() {
               <button className="quick-action" onClick={()=>navigate("Add knowledge")}><span className="quick-glyph">✧</span><span><b>Extract knowledge</b><small>Turn notes into reviewable memories</small></span><span>→</span></button>
             </section>
           </div>
+          <section className="surface-card health-panel">
+            <div className="section-heading"><div><span className="eyebrow">SYSTEM INTEGRITY</span><h3>Memory health</h3><p className="health-subtitle">Coverage, extraction reliability, and data quality at a glance.</p></div><span className={health?"health-status health-status-good":"health-status"}>{health?"Diagnostics live":"Loading diagnostics"}</span></div>
+            <div className="health-metrics">
+              <div><small>VECTOR COVERAGE</small><b>{Math.round((health?.memories?.embeddingCoverage??0)*100)}%</b><span>{health?.memories?.embedded??0} of {health?.memories?.active??0} active memories indexed</span></div>
+              <div><small>FAILED EXTRACTIONS</small><b>{health?.extractions?.byStatus?.find((x:any)=>x.status==="failed")?.count??0}</b><span>Provider or parsing failures recorded</span></div>
+              <div><small>PENDING RELATIONSHIPS</small><b>{health?.relationships?.find((x:any)=>x.status==="suggested")?.count??0}</b><span>Awaiting owner review</span></div>
+              <div><small>DUPLICATE CANDIDATES</small><b>{duplicatePairs.length}</b><span>Exact and near matches to inspect</span></div>
+            </div>
+            <div className="health-provider-row"><div><span className="eyebrow">PROVIDER CONFIGURATION</span>{(health?.providers?.chatProviders??[]).map((provider:any)=><span className="provider-chip" key={provider.provider}><i className={provider.configured?"provider-ready":"provider-missing"}/>{provider.provider} · {provider.configured?"configured":"not configured"}</span>)}<span className="provider-chip"><i className={health?.providers?.embedding?.configured?"provider-ready":"provider-missing"}/>Embeddings · {health?.providers?.embedding?.configured?health.providers.embedding.model:"not configured"}</span></div></div>
+            {health?.extractions?.recent?.some((job:any)=>job.status==="failed")&&<div className="health-alert"><b>Recent extraction failure</b><span>{health.extractions.recent.find((job:any)=>job.status==="failed")?.error??"See diagnostics for details"}</span></div>}
+            {duplicatePairs.length>0&&<div className="health-duplicates"><div className="health-duplicates-heading"><b>Potential duplicates</b><span>Review before merging</span></div>{duplicatePairs.slice(0,4).map((pair:any)=><div className="health-duplicate-row" key={pair.left.id+pair.right.id}><div><b>{pair.left.title}</b><span>and</span><b>{pair.right.title}</b></div><span className="duplicate-score">{pair.kind==="exact"?"Exact":Math.round(pair.score*100)+"% similar"}</span><button className="text-action" onClick={()=>setSelected(pair.left)}>Inspect</button></div>)}</div>}
+          </section>
           <section className="surface-card agent-strip"><div><span className="eyebrow">AGENT NETWORK</span><h3>Connected intelligence</h3><p>Neural Nexus provides a persistent memory layer for your AI agents.</p></div><div className="agent-strip-right"><b>{stats.agents?.length??0}</b><span>registered agents</span><button className="button-secondary" onClick={()=>navigate("Agents")}>Manage agents</button></div></section>
         </section>}
 
