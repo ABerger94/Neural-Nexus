@@ -329,3 +329,52 @@ test("extraction reports missing chat configuration as an actionable service err
     else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousWorkspaceFlag;
   }
 });
+
+
+test("extraction falls back from OpenRouter to Gemini and persists review candidates", async () => {
+  const names = ["AI_CHAT_PROVIDER", "OPENROUTER_API_KEY", "OPENROUTER_CHAT_MODEL", "GEMINI_API_KEY", "GEMINI_CHAT_MODEL"];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  const previousWorkspaceFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  const previousFetch = globalThis.fetch;
+  let openRouterCalls = 0;
+  let geminiCalls = 0;
+  try {
+    process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+    process.env.AI_CHAT_PROVIDER = "openrouter";
+    process.env.OPENROUTER_API_KEY = "test-openrouter-key";
+    process.env.OPENROUTER_CHAT_MODEL = "test-chat-model";
+    process.env.GEMINI_API_KEY = "test-gemini-key";
+    process.env.GEMINI_CHAT_MODEL = "test-gemini-model";
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("openrouter.ai")) {
+        openRouterCalls++;
+        return new Response("provider unavailable", { status: 503 });
+      }
+      if (url.includes("generativelanguage.googleapis.com")) {
+        geminiCalls++;
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ memories: [{ type: "decision", title: "Extraction fallback decision", content: "The fallback provider successfully extracted this durable decision.", tags: ["test"], confidence: 0.95 }], relationships: [] }) }] } }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      throw new Error("Unexpected provider URL: " + url);
+    };
+    const source = "Meeting notes: The team decided to retain SQLite for the initial Neural Nexus deployment and revisit migration only when measured scale requires it.";
+    const response = await app.inject({ method: "POST", url: "/api/extract", payload: { text: source, source: "fallback-test" } });
+    assert.equal(response.statusCode, 200);
+    assert.equal(openRouterCalls, 1);
+    assert.equal(geminiCalls, 1);
+    assert.equal(response.json().memories.length, 1);
+    assert.equal(response.json().memories[0].title, "Extraction fallback decision");
+    const job = db.prepare("SELECT status,input_text,result_json FROM extraction_jobs WHERE id=?").get(response.json().jobId) as any;
+    assert.equal(job.status, "review");
+    assert.equal(job.input_text, source);
+    assert.equal(JSON.parse(job.result_json).memories[0].title, "Extraction fallback decision");
+  } finally {
+    globalThis.fetch = previousFetch;
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name]!;
+    }
+    if (previousWorkspaceFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousWorkspaceFlag;
+  }
+});
