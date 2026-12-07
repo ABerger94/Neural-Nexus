@@ -181,6 +181,17 @@ export default function App() {
     const r=await fetch(`/api/memories/${id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:nextTitle,content:nextContent})});
     if(!r.ok)throw new Error("Unable to update memory");await refresh();setSelected(current=>current?.id===id?{...current,title:nextTitle,content:nextContent}:current);setNotice("Memory updated");
   }
+  async function reviewAmendment(id:string,status:"approved"|"rejected"){
+    const r=await fetch(`/api/amendments/${id}/review`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({status})});
+    const data=await r.json().catch(()=>({}));if(!r.ok){setNotice(data.message??"Amendment could not be reviewed; the memory may have changed.");throw new Error(data.message??"Amendment review failed");}
+    await refresh();setNotice(status==="approved"?"Agent amendment approved and memory updated":"Agent amendment rejected");
+  }
+  async function revertMemory(memoryId:string,versionId:string){
+    const r=await fetch(`/api/memories/${memoryId}/revert/${versionId}`,{method:"POST"});if(!r.ok)throw new Error("Could not restore memory version");await refresh();const latest=memories.find(m=>m.id===memoryId);if(latest)setSelected({...latest});setNotice("Memory restored; previous state preserved in history");
+  }
+  async function mergeMemories(primaryId:string,duplicateId:string){
+    const r=await fetch("/api/memories/merge",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({primaryId,duplicateId})});if(!r.ok)throw new Error("Memories could not be merged");await refresh();setNotice("Memories merged; duplicate archived and provenance retained");
+  }
   async function deleteMemory(id:string){
     if(!window.confirm("Permanently delete this memory?"))return;
     const r=await fetch(`/api/memories/${id}`,{method:"DELETE"});if(!r.ok){setNotice("Unable to delete memory");return;}
@@ -269,7 +280,7 @@ export default function App() {
         </section>}
       </div>
     </main>
-    <MemoryDrawer memory={selected} memories={memories} graph={graph} onClose={()=>setSelected(null)} onSave={saveMemory} onDelete={deleteMemory} onConnect={connectMemories}/>
+    <MemoryDrawer memory={selected} memories={memories} graph={graph} onClose={()=>setSelected(null)} onSave={saveMemory} onDelete={deleteMemory} onConnect={connectMemories} onReviewAmendment={reviewAmendment} onRevert={revertMemory} onMerge={mergeMemories}/>
     <CommandBar open={commandOpen} value={commandQuery} onChange={setCommandQuery} memories={memories} onNavigate={navigate} onSelectMemory={setSelected} onClose={()=>setCommandOpen(false)}/>
     <Toast message={notice} onDismiss={()=>setNotice("")}/>
   </div>;
