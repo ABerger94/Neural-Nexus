@@ -58,6 +58,13 @@ test("agent amendments require owner approval and preserve version history", asy
   });
   assert.equal(proposed.statusCode, 202);
   assert.equal(proposed.json().status, "pending_review");
+  const retry = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Agent A corrected title" }
+  });
+  assert.equal(retry.statusCode, 202);
+  assert.equal(retry.json().amendmentId, proposed.json().amendmentId);
   const unchanged = await app.inject({
     method: "GET", url: `/api/v1/memories/${memoryA}`,
     headers: { authorization: `Bearer ${tokenA}` }
