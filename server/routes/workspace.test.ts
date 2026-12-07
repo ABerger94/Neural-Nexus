@@ -452,13 +452,8 @@ test("FTS index follows memory title and content amendments", async () => {
   const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
   process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
   try {
-    const created = await app.inject({
-      method: "POST", url: "/api/memories",
-      payload: { title: "Searchable baseline", content: "This text will be changed by an owner edit." }
-    });
-    const id = created.json().memoryId;
     const updated = await app.inject({
-      method: "PATCH", url: `/api/memories/${id}`,
+      method: "PATCH", url: `/api/memories/${memoryA}`,
       payload: { title: "Updated observatory reference", content: "The telescope is now stored in the observatory archive." }
     });
     assert.equal(updated.statusCode, 200);
@@ -468,7 +463,13 @@ test("FTS index follows memory title and content amendments", async () => {
       payload: { query: "observatory archive", limit: 10 }
     });
     assert.equal(search.statusCode, 200);
-    assert.ok(!search.json().results.some((memory: any) => memory.id === id));
+    assert.ok(search.json().results.some((memory: any) => memory.id === memoryA));
+    const stale = await app.inject({
+      method: "POST", url: "/api/v1/search",
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { query: "silver telescope Aster", limit: 10 }
+    });
+    assert.ok(!stale.json().results.some((memory: any) => memory.id === memoryA));
   } finally {
     if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
     else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
