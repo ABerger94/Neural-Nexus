@@ -467,7 +467,7 @@ test("FTS index follows memory title and content amendments", async () => {
     const stale = await app.inject({
       method: "POST", url: "/api/v1/search",
       headers: { authorization: `Bearer ${tokenA}` },
-      payload: { query: "silver telescope Aster", limit: 10 }
+      payload: { query: "silver Aster", limit: 10 }
     });
     assert.ok(!stale.json().results.some((memory: any) => memory.id === memoryA));
   } finally {
