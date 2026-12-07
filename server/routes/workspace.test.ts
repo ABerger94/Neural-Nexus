@@ -86,6 +86,9 @@ test("agent amendments require owner approval and preserve version history", asy
     const history = await app.inject({ method: "GET", url: `/api/memories/${memoryA}/versions` });
     assert.equal(history.statusCode, 200);
     assert.ok(history.json().versions.length >= 2);
+    const approvedVersion = history.json().versions.find((v: any) => v.changeType === "approved_amendment");
+    assert.equal(approvedVersion.changes.title.from, "Agent A private note");
+    assert.equal(approvedVersion.changes.title.to, "Agent A corrected title");
   } finally {
     if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
     else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
