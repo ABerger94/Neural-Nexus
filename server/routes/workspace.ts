@@ -111,7 +111,49 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
  app.get("/api/graph",async req=>{const limit=Math.min(Number((req.query as {limit?:string}).limit??300),500);const nodes=db.prepare("SELECT * FROM memories WHERE status!='archived' ORDER BY updated_at DESC LIMIT ?").all(limit) as any[];const ids=nodes.map(n=>n.id);const edges=ids.length?db.prepare(`SELECT * FROM relationships WHERE source_id IN (${ids.map(()=>"?").join(",")}) AND target_id IN (${ids.map(()=>"?").join(",")})`).all(...ids,...ids):[];return {nodes:nodes.map(n=>({id:n.id,type:n.type,title:n.title,source:n.source,status:n.status??"active"})),edges:(edges as any[]).map(e=>({id:e.id,source:e.source_id,target:e.target_id,label:e.relationship,status:e.status,confidence:e.confidence}))};});
  app.get("/api/stats",async()=>({memories:(db.prepare("SELECT COUNT(*) n FROM memories WHERE status!='archived'").get() as any).n,relationships:(db.prepare("SELECT COUNT(*) n FROM relationships").get() as any).n,embedded:(db.prepare("SELECT COUNT(*) n FROM embedding_cache").get() as any).n,agents:db.prepare("SELECT agent_id id,COUNT(*) memoryCount,MAX(updated_at) lastActive FROM memories GROUP BY agent_id ORDER BY lastActive DESC").all(),aiConfigured:aiConfigured()}));
  app.post("/api/extract",async(req,reply)=>{const b=z.object({text:z.string().trim().min(20).max(20000),source:z.string().max(160).default("manual capture")}).safeParse(req.body);if(!b.success)return reply.code(400).send({error:"validation_error",message:"Paste at least 20 characters of source text (maximum 20,000)."});if(!chatConfigured())return reply.code(503).send({error:"ai_not_configured",message:"AI extraction is not configured. Add an OpenRouter or Gemini chat API key and chat model in the server environment."});try{const extracted=normalizeExtraction(await chatJson<any>(EXTRACT_PROMPT,b.data.text));if(!extracted.memories.length)return reply.code(422).send({error:"no_candidates",message:"The AI response did not contain any usable memory candidates. Try adding more context or clearer factual statements."});const job=randomUUID(),now=new Date().toISOString();db.prepare("INSERT INTO extraction_jobs(id,source_agent,source_ref,input_text,status,result_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(job,b.data.source,null,b.data.text,"review",JSON.stringify(extracted),now,now);return {jobId:job,...extracted};}catch(error){const message=error instanceof Error?error.message:"Unknown extraction error";req.log.error({err:error},"Memory extraction failed");return reply.code(502).send({error:"extraction_provider_failed",message:"The AI extraction request failed. "+message});}});
- app.post("/api/extract/:jobId/approve",async(req,reply)=>{const {jobId}=req.params as {jobId:string};const job=db.prepare("SELECT * FROM extraction_jobs WHERE id=?").get(jobId) as any;if(!job)return reply.code(404).send({error:"not_found"});if(job.status==="approved")return {ok:true,alreadyApproved:true,created:0};if(job.status!=="review")return reply.code(409).send({error:"invalid_state",status:job.status});const result=JSON.parse(job.result_json??"{}") as {memories:any[],relationships:any[]};const ids=db.transaction(()=>{const created:string[]=[];for(const m of result.memories??[]){const v=schema.safeParse({...m,source:job.source_agent,status:"active",metadata:{extractionJob:jobId}});if(!v.success)continue;created.push(save(job.source_agent,v.data,"user").id);}for(const edge of result.relationships??[]){const a=created[edge.from],b=created[edge.to];if(a&&b&&a!==b)db.prepare("INSERT OR IGNORE INTO relationships(id,source_id,target_id,relationship,created_by,status,confidence,created_at) VALUES(?,?,?,?,?,'suggested',?,?)").run(randomUUID(),a,b,String(edge.label??"related to").slice(0,100),"ai-extraction",Math.max(0,Math.min(1,Number(edge.confidence)||0.5)),new Date().toISOString());}db.prepare("UPDATE extraction_jobs SET status='approved',updated_at=? WHERE id=?").run(new Date().toISOString(),jobId);return created;})();for(const id of ids){const row=db.prepare("SELECT title,content FROM memories WHERE id=?").get(id) as any;if(row)await index(job.source_agent,id,row.title,row.content);}return {ok:true,created:ids.length};});
+ app.post("/api/extract/:jobId/approve",async(req,reply)=>{
+  const {jobId}=req.params as {jobId:string};
+  const job=db.prepare("SELECT * FROM extraction_jobs WHERE id=?").get(jobId) as any;
+  if(!job)return reply.code(404).send({error:"not_found"});
+  if(job.status==="approved")return {ok:true,alreadyApproved:true,created:0};
+  if(job.status!=="review")return reply.code(409).send({error:"invalid_state",status:job.status});
+  const result=JSON.parse(job.result_json??"{}") as {memories:any[],relationships:any[]};
+  const candidateSchema=z.object({sourceIndex:z.number().int().min(0).max(199),type:z.string().min(1).max(60),title:z.string().trim().min(1).max(300),content:z.string().trim().min(1).max(50000),tags:z.array(z.string().max(80)).max(40),confidence:z.number().min(0).max(1)});
+  const body=z.object({candidates:z.array(candidateSchema).max(200)}).optional().safeParse(req.body??{});
+  if(!body.success)return reply.code(400).send({error:"validation_error",details:body.error.flatten()});
+  const candidates=body.data?.candidates??(result.memories??[]).map((m:any,sourceIndex:number)=>({...m,sourceIndex}));
+  if(!candidates.length)return reply.code(400).send({error:"no_candidates_selected",message:"Select at least one candidate to approve, or reject the extraction."});
+  if(new Set(candidates.map(c=>c.sourceIndex)).size!==candidates.length)return reply.code(400).send({error:"duplicate_candidate_index"});
+  if(candidates.some(c=>c.sourceIndex>=(result.memories??[]).length))return reply.code(400).send({error:"invalid_candidate_index"});
+  const saved=db.transaction(()=>{
+    const ids=new Map<number,string>();
+    for(const candidate of candidates){
+      const v=schema.safeParse({...candidate,source:job.source_agent,status:"active",metadata:{extractionJob:jobId}});
+      if(!v.success)throw new Error("A candidate failed memory validation: "+v.error.message);
+      ids.set(candidate.sourceIndex,save(job.source_agent,v.data,"user").id);
+    }
+    let relationships=0;
+    for(const edge of result.relationships??[]){
+      const a=ids.get(edge.from),b=ids.get(edge.to);
+      if(a&&b&&a!==b){
+        const inserted=db.prepare("INSERT OR IGNORE INTO relationships(id,source_id,target_id,relationship,created_by,status,confidence,created_at) VALUES(?,?,?,?,?,'suggested',?,?)").run(randomUUID(),a,b,String(edge.label??"related to").slice(0,100),"ai-extraction",Math.max(0,Math.min(1,Number(edge.confidence)||0.5)),new Date().toISOString());
+        if(inserted.changes)relationships++;
+      }
+    }
+    db.prepare("UPDATE extraction_jobs SET status='approved',updated_at=? WHERE id=? AND status='review'").run(new Date().toISOString(),jobId);
+    return {ids:[...ids.values()],relationships};
+  })();
+  for(const id of saved.ids){const row=db.prepare("SELECT title,content FROM memories WHERE id=?").get(id) as any;if(row)await index(job.source_agent,id,row.title,row.content);}
+  return {ok:true,created:saved.ids.length,relationships:saved.relationships,rejected:(result.memories??[]).length-saved.ids.length};
+ });
+ app.post("/api/extract/:jobId/reject",async(req,reply)=>{
+  const {jobId}=req.params as {jobId:string};
+  const job=db.prepare("SELECT status FROM extraction_jobs WHERE id=?").get(jobId) as any;
+  if(!job)return reply.code(404).send({error:"not_found"});
+  if(job.status!=="review")return reply.code(409).send({error:"invalid_state",status:job.status});
+  db.prepare("UPDATE extraction_jobs SET status='rejected',updated_at=? WHERE id=? AND status='review'").run(new Date().toISOString(),jobId);
+  return {ok:true,rejected:true};
+ });
  app.post("/api/relationships/:id/review",async(req,reply)=>{const {id}=req.params as {id:string};const b=z.object({status:z.enum(["accepted","rejected"])}).safeParse(req.body);if(!b.success)return reply.code(400).send({error:"validation_error"});const r=db.prepare("UPDATE relationships SET status=? WHERE id=? AND status='suggested'").run(b.data.status,id);if(!r.changes)return reply.code(404).send({error:"not_found"});return {ok:true};});
  app.post("/api/relationships",async(req,reply)=>{const b=z.object({sourceId:z.string().uuid(),targetId:z.string().uuid(),label:z.string().min(1).max(100).default("related to")}).refine(x=>x.sourceId!==x.targetId).safeParse(req.body);if(!b.success)return reply.code(400).send({error:"validation_error"});const exists=db.prepare("SELECT COUNT(*) n FROM memories WHERE id IN (?,?)").get(b.data.sourceId,b.data.targetId) as any;if(exists.n!==2)return reply.code(404).send({error:"memory_not_found"});const prior=db.prepare("SELECT id,status FROM relationships WHERE (source_id=? AND target_id=?) OR (source_id=? AND target_id=?)").get(b.data.sourceId,b.data.targetId,b.data.targetId,b.data.sourceId) as any;if(prior){if(prior.status!=="accepted")db.prepare("UPDATE relationships SET status='accepted' WHERE id=?").run(prior.id);return {ok:true,relationshipId:prior.id,status:"accepted",existing:true};}const id=randomUUID();db.prepare("INSERT INTO relationships(id,source_id,target_id,relationship,created_by,status,confidence,created_at) VALUES(?,?,?,?,'owner','accepted',1,?)").run(id,b.data.sourceId,b.data.targetId,b.data.label,new Date().toISOString());return reply.code(201).send({ok:true,relationshipId:id,status:"accepted"});});
  app.get("/api/v1/amendments/:id",async(req,reply)=>{const {id}=req.params as {id:string};const agent=(req as Req).agentId!;const row=db.prepare("SELECT a.id,a.memory_id memoryId,a.status,a.change_note changeNote,a.created_at createdAt,a.reviewed_at reviewedAt,a.proposal_json proposal FROM memory_amendments a JOIN memories m ON m.id=a.memory_id WHERE a.id=? AND (m.agent_id=? OR json_extract(m.metadata_json,'$.shared')=1)").get(id,agent) as any;if(!row)return reply.code(404).send({error:"not_found"});return {...row,proposal:JSON.parse(row.proposal)};});
