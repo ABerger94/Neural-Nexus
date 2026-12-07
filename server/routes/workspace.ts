@@ -53,7 +53,9 @@ async function hybridSearch(agent:string,query:string,limit:number){
 const EXTRACT_PROMPT="Extract durable facts, preferences, decisions, entities and project context from the text. Ignore transient chatter. Do not invent facts; preserve uncertainty.\nReturn JSON in exactly this shape: {\"memories\":[{\"type\":\"fact|preference|decision|project|person|procedure|event|goal|observation|outcome|correction\",\"title\":\"short descriptive title\",\"content\":\"the full fact in one or two sentences\",\"tags\":[\"topic\"],\"confidence\":0.0}],\"relationships\":[{\"from\":0,\"to\":1,\"label\":\"short relationship label\",\"confidence\":0.0}]}\nIn relationships, from and to are zero-based indexes into the memories array you returned. Only link memories that are genuinely related.";
 type ExtractedMemory={type:string,title:string,content:string,tags:string[],confidence:number};
 type ExtractedRelationship={from:number,to:number,label:string,confidence:number};
-function normalizeExtraction(raw:any):{memories:ExtractedMemory[],relationships:ExtractedRelationship[]}{
+type ExtractedEntity={name:string,type:string,description?:string,aliases:string[],confidence:number};
+type ExtractedMention={memoryIndex:number,entityIndex:number,mention:string,role:string,confidence:number};
+function normalizeExtraction(raw:any):{memories:ExtractedMemory[],relationships:ExtractedRelationship[],entities:ExtractedEntity[],mentions:ExtractedMention[]}{
  const clamp=(v:unknown)=>{const n=Number(v);return Number.isFinite(n)?Math.max(0,Math.min(1,n)):0.5};
  const memories:ExtractedMemory[]=[];
  for(const m of (Array.isArray(raw?.memories)?raw.memories:[])){
@@ -70,7 +72,22 @@ function normalizeExtraction(raw:any):{memories:ExtractedMemory[],relationships:
   if(from<0||to<0||from===to||from>=memories.length||to>=memories.length)continue;
   relationships.push({from,to,label:(String(r?.label??r?.relation??r?.relationship??"related to").trim()||"related to").slice(0,100),confidence:clamp(r?.confidence)});
  }
- return {memories,relationships};
+ const entities:ExtractedEntity[]=[];
+ for(const e of (Array.isArray(raw?.entities)?raw.entities:[])){
+  if(entities.length>=300)break;
+  const name=String(e?.name??e?.canonical_name??"").trim(),type=String(e?.type??e?.entity_type??"concept").trim().toLowerCase();
+  if(!name||!type)continue;
+  const aliases=Array.isArray(e?.aliases)?[...new Set(e.aliases.map((a:unknown)=>String(a).trim()).filter(Boolean))].slice(0,20):[];
+  entities.push({name:name.slice(0,240),type:type.slice(0,60),description:e?.description?String(e.description).slice(0,2000):undefined,aliases,confidence:clamp(e?.confidence)});
+ }
+ const mentions:ExtractedMention[]=[];
+ for(const m of (Array.isArray(raw?.mentions)?raw.mentions:[])){
+  const memoryIndex=Number(m?.memoryIndex??m?.memory_index),entityIndex=Number(m?.entityIndex??m?.entity_index);
+  if(!Number.isInteger(memoryIndex)||!Number.isInteger(entityIndex)||memoryIndex<0||memoryIndex>=memories.length||entityIndex<0||entityIndex>=entities.length)continue;
+  const mention=String(m?.mention??entities[entityIndex].name).trim();if(!mention)continue;
+  mentions.push({memoryIndex,entityIndex,mention:mention.slice(0,240),role:String(m?.role??"mentioned").slice(0,80),confidence:clamp(m?.confidence)});
+ }
+ return {memories,relationships,entities,mentions};
 }
 async function groundedAnswer(agent:string|null,query:string,limit:number):Promise<{answer:string,caveats?:string[],sources:{id:string,title:string}[]}>{
  let rows:any[]=[];const scope=agent?" AND (m.agent_id=? OR json_extract(m.metadata_json,'$.shared')=1)":"",scopeParams:any[]=agent?[agent]:[];
@@ -195,8 +212,19 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
         if(inserted.changes)relationships++;
       }
     }
+    const entityIds=new Map<number,string>();
+    for(let i=0;i<(result.entities??[]).length;i++){
+      const entity=result.entities[i],supported=(result.mentions??[]).some((m:any)=>m.entityIndex===i&&ids.has(m.memoryIndex));
+      if(!supported)continue;
+      entityIds.set(i,resolveOrCreateEntity(job.source_agent,{name:String(entity.name),type:String(entity.type??"concept"),description:entity.description,aliases:Array.isArray(entity.aliases)?entity.aliases:[],confidence:Number(entity.confidence??0.8)}).id);
+    }
+    let entityLinks=0;
+    for(const mention of result.mentions??[]){
+      const memoryId=ids.get(mention.memoryIndex),entityId=entityIds.get(mention.entityIndex);
+      if(memoryId&&entityId){linkMemoryEntity(memoryId,entityId,String(mention.mention??""),String(mention.role??"mentioned"),Number(mention.confidence??0.8),jobId);entityLinks++;}
+    }
     db.prepare("UPDATE extraction_jobs SET status='approved',updated_at=? WHERE id=? AND status='review'").run(new Date().toISOString(),jobId);
-    return {ids:[...ids.values()],relationships};
+    return {ids:[...ids.values()],relationships,entities:entityIds.size,entityLinks};
   })();
   for(const id of saved.ids){const row=db.prepare("SELECT title,content FROM memories WHERE id=?").get(id) as any;if(row)await index(job.source_agent,id,row.title,row.content);}
   return {ok:true,created:saved.ids.length,relationships:saved.relationships,rejected:(result.memories??[]).length-saved.ids.length};
@@ -239,4 +267,5 @@ export async function registerWorkspaceRoutes(app:FastifyInstance){
  app.post("/api/answer",async(req,reply)=>{const b=z.object({query:z.string().min(1).max(2000),limit:z.number().int().min(1).max(20).default(10)}).safeParse(req.body);if(!b.success)return reply.code(400).send({error:"validation_error"});return groundedAnswer(null,b.data.query,b.data.limit);});
  app.post("/api/v1/recall/answer",async(req,reply)=>{const agent=(req as Req).agentId!;const b=z.object({query:z.string().min(1).max(2000),limit:z.number().int().min(1).max(20).default(10)}).safeParse(req.body);if(!b.success)return reply.code(400).send({error:"validation_error"});return groundedAnswer(agent,b.data.query,b.data.limit);});
  app.get("/api/v1/agents",async req=>{const agent=(req as Req).agentId!;return {agents:db.prepare("SELECT agent_id id,COUNT(*) memoryCount,MAX(updated_at) lastActive FROM memories WHERE agent_id=? GROUP BY agent_id").all(agent)}});
+ await registerEntityRoutes(app);
 }
