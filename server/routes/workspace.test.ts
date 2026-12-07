@@ -143,6 +143,8 @@ test("only owner-shared memories can receive proposals from multiple agents", as
     headers: { authorization: `Bearer ${tokenB}` }
   });
   assert.equal(visibleToB.statusCode, 200);
+  const agentDelete = await app.inject({method:"DELETE",url:`/api/v1/memories/${sharedId}`,headers:{authorization:`Bearer ${tokenA}`}});
+  assert.equal(agentDelete.statusCode, 403);
   const proposalB = await app.inject({
     method: "PATCH", url: `/api/v1/memories/${sharedId}`,
     headers: { authorization: `Bearer ${tokenB}` },
