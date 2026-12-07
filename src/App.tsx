@@ -199,10 +199,15 @@ export default function App() {
     await refresh();const response=await fetch("/api/memories");if(response.ok){const data=await response.json();const updated=(data.memories??[]).find((m:Memory)=>m.id===id);if(updated)setSelected(updated);}
     setNotice(shared?"Memory shared with connected agents":"Memory made private");
   }
+  async function restoreMemory(id:string){
+    const r=await fetch(`/api/memories/${id}/restore`,{method:"POST"});if(!r.ok)throw new Error("Memory could not be restored");
+    await refresh();const response=await fetch("/api/memories");if(response.ok){const data=await response.json();const restored=(data.memories??[]).find((m:Memory)=>m.id===id);if(restored)setSelected(restored);}
+    setNotice("Memory restored to active status");
+  }
   async function deleteMemory(id:string){
-    if(!window.confirm("Permanently delete this memory?"))return;
+    if(!window.confirm("Archive this memory? It will leave active results but remain recoverable with its full history."))return;
     const r=await fetch(`/api/memories/${id}`,{method:"DELETE"});if(!r.ok){setNotice("Unable to delete memory");return;}
-    setSelected(null);await refresh();setNotice("Memory deleted");
+    setSelected(null);await refresh();setNotice("Memory archived; history and sources preserved");
   }
   async function connectMemories(sourceId:string,targetId:string,label:string){
     const r=await fetch("/api/relationships",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sourceId,targetId,label:label.trim()||"related to"})});
@@ -287,7 +292,7 @@ export default function App() {
         </section>}
       </div>
     </main>
-    <MemoryDrawer memory={selected} memories={memories} graph={graph} onClose={()=>setSelected(null)} onSave={saveMemory} onDelete={deleteMemory} onConnect={connectMemories} onReviewAmendment={reviewAmendment} onRevert={revertMemory} onMerge={mergeMemories} onShare={shareMemory}/>
+    <MemoryDrawer memory={selected} memories={memories} graph={graph} onClose={()=>setSelected(null)} onSave={saveMemory} onDelete={deleteMemory} onConnect={connectMemories} onReviewAmendment={reviewAmendment} onRevert={revertMemory} onMerge={mergeMemories} onShare={shareMemory} onRestore={restoreMemory}/>
     <CommandBar open={commandOpen} value={commandQuery} onChange={setCommandQuery} memories={memories} onNavigate={navigate} onSelectMemory={setSelected} onClose={()=>setCommandOpen(false)}/>
     <Toast message={notice} onDismiss={()=>setNotice("")}/>
   </div>;
