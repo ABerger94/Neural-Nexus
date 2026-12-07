@@ -61,7 +61,7 @@ export async function chatJson<T>(system:string,user:string):Promise<T>{
  if(!ready.length)throw new Error("No chat provider is configured. Set OPENROUTER_API_KEY and OPENROUTER_CHAT_MODEL, or GEMINI_API_KEY and GEMINI_CHAT_MODEL.");
  const failures:string[]=[];
  for(const provider of ready){
-  const selected=model(provider,"chat")!;
+  const selected=model(provider,"chat")!,started=Date.now();
   try{
    let content:string|undefined;
    if(provider==="openrouter"){
@@ -75,10 +75,13 @@ export async function chatJson<T>(system:string,user:string):Promise<T>{
     content=body.candidates?.[0]?.content?.parts?.map(p=>p.text??"").join("");
    }
    if(!content)throw new Error("Provider returned an empty response.");
-   return parseJsonContent<T>(content);
+   const parsed=parseJsonContent<T>(content);
+   recordProviderEvent({provider,kind:"chat",ok:true,model:selected,at:new Date().toISOString(),durationMs:Date.now()-started});
+   return parsed;
   }catch(error){
    const message=error instanceof Error?error.message:String(error);
    failures.push(provider+": "+message);
+   recordProviderEvent({provider,kind:"chat",ok:false,model:selected,at:new Date().toISOString(),durationMs:Date.now()-started,error:message.slice(0,300)});
    console.error("AI chat provider failed:",provider,message);
   }
  }
