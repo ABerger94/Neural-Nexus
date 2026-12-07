@@ -28,9 +28,34 @@ CREATE TABLE IF NOT EXISTS extraction_jobs (
  id TEXT PRIMARY KEY, source_agent TEXT NOT NULL, source_ref TEXT, input_text TEXT NOT NULL,
  status TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS memory_versions (
+ id TEXT PRIMARY KEY, memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL, snapshot_json TEXT NOT NULL, changed_by TEXT NOT NULL,
+ actor_type TEXT NOT NULL, change_type TEXT NOT NULL DEFAULT 'edit', change_note TEXT,
+ created_at TEXT NOT NULL, UNIQUE(memory_id,version)
+);
+CREATE TABLE IF NOT EXISTS memory_amendments (
+ id TEXT PRIMARY KEY, memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ proposed_by TEXT NOT NULL, actor_type TEXT NOT NULL, proposal_json TEXT NOT NULL,
+ base_updated_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+ change_note TEXT, created_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by TEXT
+);
+CREATE TABLE IF NOT EXISTS memory_conflicts (
+ id TEXT PRIMARY KEY, memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ amendment_ids_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+ created_at TEXT NOT NULL, resolved_at TEXT, resolution_note TEXT
+);
+CREATE TABLE IF NOT EXISTS memory_sources (
+ id TEXT PRIMARY KEY, memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ source_memory_id TEXT, source_agent TEXT NOT NULL, source_label TEXT NOT NULL,
+ source_snapshot_json TEXT NOT NULL, added_by TEXT NOT NULL, created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS memories_updated_idx ON memories(updated_at DESC);
 CREATE INDEX IF NOT EXISTS memories_agent_idx ON memories(agent_id);
 CREATE INDEX IF NOT EXISTS relationships_source_idx ON relationships(source_id);
 CREATE INDEX IF NOT EXISTS relationships_target_idx ON relationships(target_id);
+CREATE INDEX IF NOT EXISTS memory_versions_memory_idx ON memory_versions(memory_id,version DESC);
+CREATE INDEX IF NOT EXISTS memory_amendments_memory_idx ON memory_amendments(memory_id,status,created_at DESC);
+CREATE INDEX IF NOT EXISTS memory_conflicts_memory_idx ON memory_conflicts(memory_id,status);
 `);
 export function closeDatabase(){ db.close(); }
