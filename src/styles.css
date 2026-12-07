@@ -21,3 +21,11 @@
 .suggestion span{cursor:pointer}
 .suggestion span:hover{color:#e7f3fa}
 @media(max-width:760px){.pair{grid-template-columns:1fr}}
+
+.legend span{cursor:pointer}
+.legend span.off{opacity:.35}
+.legend span.on{text-decoration:underline;text-underline-offset:3px}
+.graph-search{margin-left:auto;background:#101e2d;border:1px solid #294057;border-radius:8px;padding:8px 11px;color:#eaf2f8;font:12px Manrope;outline:none;width:min(300px,100%)}
+.match-row{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:0 0 10px}
+.match-row button{background:#15394a;border:1px solid #3b8296;color:#a0edf6;border-radius:20px;padding:5px 11px;font-size:10px;cursor:pointer}
+.match-row span{font-size:10px;color:#8ca3b8}
