@@ -50,11 +50,122 @@ test("an agent cannot fetch another agent's memory by ID", async () => {
   assert.equal(response.statusCode, 404);
 });
 
+test("agent amendments require owner approval and preserve version history", async () => {
+  const proposed = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Agent A corrected title" }
+  });
+  assert.equal(proposed.statusCode, 202);
+  assert.equal(proposed.json().status, "pending_review");
+  const retry = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Agent A corrected title" }
+  });
+  assert.equal(retry.statusCode, 202);
+  assert.equal(retry.json().amendmentId, proposed.json().amendmentId);
+  const unchanged = await app.inject({
+    method: "GET", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` }
+  });
+  assert.equal(unchanged.json().memory.title, "Agent A private note");
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  try {
+    const review = await app.inject({
+      method: "POST", url: `/api/amendments/${proposed.json().amendmentId}/review`,
+      payload: { status: "approved" }
+    });
+    assert.equal(review.statusCode, 200);
+    const updated = await app.inject({
+      method: "GET", url: `/api/v1/memories/${memoryA}`,
+      headers: { authorization: `Bearer ${tokenA}` }
+    });
+    assert.equal(updated.json().memory.title, "Agent A corrected title");
+    const history = await app.inject({ method: "GET", url: `/api/memories/${memoryA}/versions` });
+    assert.equal(history.statusCode, 200);
+    assert.ok(history.json().versions.length >= 2);
+    const approvedVersion = history.json().versions.find((v: any) => v.changeType === "approved_amendment");
+    assert.equal(approvedVersion.changes.title.from, "Agent A private note");
+    assert.equal(approvedVersion.changes.title.to, "Agent A corrected title");
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
+
+test("competing agent amendments are flagged as conflicts", async () => {
+  const first = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Proposal one" }
+  });
+  const second = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${memoryA}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Proposal two" }
+  });
+  assert.equal(first.statusCode, 202);
+  assert.equal(second.statusCode, 202);
+  assert.equal(second.json().conflictDetected, true);
+});
+
+test("only owner-shared memories can receive proposals from multiple agents", async () => {
+  const agentCreated = await app.inject({
+    method: "POST", url: "/api/v1/memories",
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Agent private by default", content: "This record must remain private.", metadata: { shared: true } }
+  });
+  assert.equal(agentCreated.statusCode, 201);
+  const privateToB = await app.inject({
+    method: "GET", url: `/api/v1/memories/${agentCreated.json().memoryId}`,
+    headers: { authorization: `Bearer ${tokenB}` }
+  });
+  assert.equal(privateToB.statusCode, 404);
+
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  let sharedId = "";
+  try {
+    const created = await app.inject({
+      method: "POST", url: "/api/memories",
+      payload: { title: "Shared project fact", content: "The shared project uses a blue deployment environment.", metadata: { shared: true } }
+    });
+    assert.equal(created.statusCode, 201);
+    sharedId = created.json().memoryId;
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+  const visibleToB = await app.inject({
+    method: "GET", url: `/api/v1/memories/${sharedId}`,
+    headers: { authorization: `Bearer ${tokenB}` }
+  });
+  assert.equal(visibleToB.statusCode, 200);
+  const agentDelete = await app.inject({method:"DELETE",url:`/api/v1/memories/${sharedId}`,headers:{authorization:`Bearer ${tokenA}`}});
+  assert.equal(agentDelete.statusCode, 403);
+  const proposalB = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${sharedId}`,
+    headers: { authorization: `Bearer ${tokenB}` },
+    payload: { title: "Shared fact amended by B" }
+  });
+  const proposalA = await app.inject({
+    method: "PATCH", url: `/api/v1/memories/${sharedId}`,
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Shared fact amended by A" }
+  });
+  assert.equal(proposalB.statusCode, 202);
+  assert.equal(proposalA.statusCode, 202);
+  assert.equal(proposalA.json().conflictDetected, true);
+});
+
+
 test("text search returns only the authenticated agent's memories", async () => {
   const response = await app.inject({
     method: "POST", url: "/api/v1/search",
     headers: { authorization: `Bearer ${tokenA}` },
-    payload: { query: "private note", limit: 20 }
+    payload: { query: "Aster", limit: 20 }
   });
   assert.equal(response.statusCode, 200);
   const body = response.json();
@@ -100,6 +211,35 @@ test("local workspace routes require explicit opt-in", async () => {
     process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
     const allowed = await app.inject({ method: "GET", url: "/api/memories" });
     assert.equal(allowed.statusCode, 200);
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
+
+test("archiving preserves history and restoration reactivates the memory", async () => {
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = "true";
+  try {
+    const archived = await app.inject({ method: "DELETE", url: `/api/memories/${memoryA}` });
+    assert.equal(archived.statusCode, 200);
+    assert.equal(archived.json().archived, true);
+    const hidden = await app.inject({
+      method: "POST", url: "/api/v1/search",
+      headers: { authorization: `Bearer ${tokenA}` },
+      payload: { query: "Aster observatory", limit: 20 }
+    });
+    assert.ok(!hidden.json().results.some((m: { id: string }) => m.id === memoryA));
+    const restored = await app.inject({ method: "POST", url: `/api/memories/${memoryA}/restore` });
+    assert.equal(restored.statusCode, 200);
+    const memory = await app.inject({
+      method: "GET", url: `/api/v1/memories/${memoryA}`,
+      headers: { authorization: `Bearer ${tokenA}` }
+    });
+    assert.equal(memory.json().memory.status, "active");
+    const history = await app.inject({ method: "GET", url: `/api/memories/${memoryA}/versions` });
+    assert.ok(history.json().versions.some((v: { changeType: string }) => v.changeType === "archived"));
+    assert.ok(history.json().versions.some((v: { changeType: string }) => v.changeType === "restored"));
   } finally {
     if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
     else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;

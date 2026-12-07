@@ -10,6 +10,7 @@ export type Memory = {
   updatedAt: string;
   createdAt?: string;
   confidence?: number | null;
+  metadata?: Record<string, unknown>;
 };
 export type GraphNode = { id: string; title: string; type: string; source: string; status?: string };
 export type GraphEdge = { id: string; source: string; target: string; label: string; status: string; confidence?: number };
