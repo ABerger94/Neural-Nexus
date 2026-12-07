@@ -78,6 +78,17 @@ export async function registerAgentRoutes(app: FastifyInstance) {
     agentRequest.agentId = agentId;
   });
 
+  // Local desktop UI read endpoint. The agent API below remains separately authenticated.
+  app.get("/api/memories", async request => {
+    const query = (request.query as { q?: string }).q?.trim().slice(0, 300) ?? "";
+    const limit = 100;
+    const pattern = `%${query}%`;
+    const rows = query
+      ? db.prepare(`SELECT * FROM memories WHERE title LIKE ? OR content LIKE ? OR tags_json LIKE ? ORDER BY updated_at DESC LIMIT ?`).all(pattern, pattern, pattern, limit)
+      : db.prepare("SELECT * FROM memories ORDER BY updated_at DESC LIMIT ?").all(limit);
+    return { memories: (rows as any[]).map(present) };
+  });
+
   app.get("/api/v1/health", async request => ({
     ok: true, service: "Neural Nexus Agent API", version: "v1",
     agent: (request as AgentRequest).agentId
