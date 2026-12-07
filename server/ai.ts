@@ -32,18 +32,44 @@ export async function embedMemory(id:string,title:string,content:string){
  .run(id,provider,model(provider,"embedding"),JSON.stringify(vector),new Date().toISOString());return vector;
 }
 export function cosine(a:number[],b:number[]){if(a.length!==b.length||!a.length)return 0;let dot=0,aa=0,bb=0;for(let i=0;i<a.length;i++){dot+=a[i]*b[i];aa+=a[i]*a[i];bb+=b[i]*b[i];}return aa&&bb?dot/(Math.sqrt(aa)*Math.sqrt(bb)):0;}
-export async function chatJson<T>(system:string,user:string):Promise<T>{
- const provider=(process.env.AI_CHAT_PROVIDER??"openrouter") as "openrouter"|"gemini",selected=model(provider,"chat");
- if(!["openrouter","gemini"].includes(provider)||!selected||!key(provider))throw new Error("Configure AI_CHAT_PROVIDER, its API key, and chat model.");
- let content:string|undefined;
- if(provider==="openrouter"){
-  const response=await fetch(openRouterBase+"/chat/completions",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key(provider)},body:JSON.stringify({model:selected,temperature:0.2,response_format:{type:"json_object"},messages:[{role:"system",content:system},{role:"user",content:user}]})});
-  if(!response.ok)throw new Error("OpenRouter chat error ("+response.status+"): "+(await response.text()).slice(0,400));
-  content=(await response.json() as ChatResponse).choices?.[0]?.message?.content;
- }else{
-  const response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(selected)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key(provider)!},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:user}]}],generationConfig:{temperature:0.2,responseMimeType:"application/json"}})});
-  if(!response.ok)throw new Error("Gemini chat error ("+response.status+"): "+(await response.text()).slice(0,400));
-  const body=await response.json() as {candidates?:{content?:{parts?:{text?:string}[]}}[]};content=body.candidates?.[0]?.content?.parts?.map(p=>p.text??"").join("");
+export function chatConfigured(){
+ return (["openrouter","gemini"] as const).some(provider=>configured(provider,"chat"));
+}
+function parseJsonContent<T>(content:string):T{
+ const trimmed=content.trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"");
+ try{return JSON.parse(trimmed) as T}catch{
+  const first=trimmed.indexOf("{"),last=trimmed.lastIndexOf("}");
+  if(first>=0&&last>first)return JSON.parse(trimmed.slice(first,last+1)) as T;
+  throw new Error("AI provider returned text that was not valid JSON.");
  }
- if(!content)throw new Error("AI provider returned no content.");return JSON.parse(content) as T;
+}
+export async function chatJson<T>(system:string,user:string):Promise<T>{
+ const preferred=(process.env.AI_CHAT_PROVIDER??"openrouter") as "openrouter"|"gemini";
+ const order:("openrouter"|"gemini")[]=preferred==="gemini"?["gemini","openrouter"]:["openrouter","gemini"];
+ const ready=order.filter(provider=>configured(provider,"chat"));
+ if(!ready.length)throw new Error("No chat provider is configured. Set OPENROUTER_API_KEY and OPENROUTER_CHAT_MODEL, or GEMINI_API_KEY and GEMINI_CHAT_MODEL.");
+ const failures:string[]=[];
+ for(const provider of ready){
+  const selected=model(provider,"chat")!;
+  try{
+   let content:string|undefined;
+   if(provider==="openrouter"){
+    const response=await fetch(openRouterBase+"/chat/completions",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+key(provider)},body:JSON.stringify({model:selected,temperature:0.2,response_format:{type:"json_object"},messages:[{role:"system",content:system},{role:"user",content:user}]})});
+    if(!response.ok)throw new Error("HTTP "+response.status+": "+(await response.text()).slice(0,300));
+    content=(await response.json() as ChatResponse).choices?.[0]?.message?.content;
+   }else{
+    const response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(selected)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":key(provider)!},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:"user",parts:[{text:user}]}],generationConfig:{temperature:0.2,responseMimeType:"application/json"}})});
+    if(!response.ok)throw new Error("HTTP "+response.status+": "+(await response.text()).slice(0,300));
+    const body=await response.json() as {candidates?:{content?:{parts?:{text?:string}[]}}[]};
+    content=body.candidates?.[0]?.content?.parts?.map(p=>p.text??"").join("");
+   }
+   if(!content)throw new Error("Provider returned an empty response.");
+   return parseJsonContent<T>(content);
+  }catch(error){
+   const message=error instanceof Error?error.message:String(error);
+   failures.push(provider+": "+message);
+   console.error("AI chat provider failed:",provider,message);
+  }
+ }
+ throw new Error("All configured chat providers failed. "+failures.join(" | "));
 }
