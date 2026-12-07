@@ -4,8 +4,8 @@ Base URL: `http://127.0.0.1:4317/api/v1`. Authenticate with `Authorization: Bear
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| POST | /memories | Create or upsert a memory |
-| POST | /memories/batch | Batch upload (1–100) |
+| POST | /memories | Create a memory; matching external IDs submit an amendment for review |
+| POST | /memories/batch | Batch create (1–100); matching external IDs submit amendments |
 | GET | /memories/:id | Retrieve a memory owned by this agent |
 | PATCH | /memories/:id | Propose an amendment to a memory owned by this agent (returns 202; does not overwrite) |
 | GET | /amendments/:id | Check the status of an amendment proposed by this agent |
@@ -20,7 +20,7 @@ Example memory:
 ```json
 {"title":"Project decision","content":"We selected SQLite for local persistence.","tags":["project","decision"],"source":"meta-muse","external_id":"decision-2026-001","metadata":{"project":"Neural Nexus"}}
 ```
-Use a stable external_id for idempotent retries. Memory operations are scoped to the authenticated agent by default. An owner or originating agent may explicitly share a memory by setting `metadata.shared` to `true`; shared memories become readable and searchable by all authenticated agents, and any agent may propose an amendment. Agent tokens cannot read or amend another agent's private memories. Deletion remains restricted to the memory's owning agent.
+Use a stable `external_id` for identifying the same logical memory. Repeated identical amendment submissions are deduplicated while pending. Memory operations are scoped to the authenticated agent by default. The memory owner can share a memory in its detail drawer, or the originating agent may explicitly share a memory by setting `metadata.shared` to `true`; shared memories become readable and searchable by all authenticated agents, and any agent may propose an amendment. Agent tokens cannot read or amend another agent's private memories. Deletion remains restricted to the memory's owning agent.
 
 The local desktop API additionally exposes `GET /api/memories`, `POST /api/memories`, `PATCH/DELETE /api/memories/:id`, `GET /api/graph`, `GET /api/stats`, and extraction review routes. Those routes are intended only for the localhost-bound desktop interface. They return 404 when `NODE_ENV=production`; do not enable them on the public service.
 
