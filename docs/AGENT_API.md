@@ -22,3 +22,17 @@ Example memory:
 Use a stable external_id for idempotent retries. Agent updates/deletes are scoped to that agent's own memories; reads/recall can use the shared knowledge base.
 
 The local desktop API additionally exposes `GET /api/memories`, `POST /api/memories`, `PATCH/DELETE /api/memories/:id`, `GET /api/graph`, `GET /api/stats`, and extraction review routes. Those routes are intended only for the localhost-bound desktop interface, not public deployment.
+
+## Meta Muse connection
+
+Meta Muse is a client of this API; it does not need a Neural Nexus source-code integration. Configure a dedicated key under `AGENT_API_KEYS` and connect it to the deployed API base URL.
+
+- Base URL: `https://YOUR-NEURAL-NEXUS-HOST/api/v1`
+- Header: `Authorization: Bearer YOUR_META_MUSE_KEY`
+- Health: `POST /health`
+- Save: `POST /memories`
+- Batch save: `POST /memories/batch`
+- Recall: `POST /recall`
+- Grounded answer: `POST /recall/answer`
+
+Use `external_id` for idempotent memory writes. Keep provider keys only in the Neural Nexus server environment, never in Meta Muse.
