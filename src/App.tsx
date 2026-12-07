@@ -192,6 +192,13 @@ export default function App() {
   async function mergeMemories(primaryId:string,duplicateId:string){
     const r=await fetch("/api/memories/merge",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({primaryId,duplicateId})});if(!r.ok)throw new Error("Memories could not be merged");await refresh();setNotice("Memories merged; duplicate archived and provenance retained");
   }
+  async function shareMemory(id:string,shared:boolean){
+    const memory=memories.find(m=>m.id===id);if(!memory)throw new Error("Memory not found");
+    const r=await fetch(`/api/memories/${id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({metadata:{...(memory.metadata??{}),shared}})});
+    if(!r.ok)throw new Error("Sharing settings could not be updated");
+    await refresh();const response=await fetch("/api/memories");if(response.ok){const data=await response.json();const updated=(data.memories??[]).find((m:Memory)=>m.id===id);if(updated)setSelected(updated);}
+    setNotice(shared?"Memory shared with connected agents":"Memory made private");
+  }
   async function deleteMemory(id:string){
     if(!window.confirm("Permanently delete this memory?"))return;
     const r=await fetch(`/api/memories/${id}`,{method:"DELETE"});if(!r.ok){setNotice("Unable to delete memory");return;}
@@ -280,7 +287,7 @@ export default function App() {
         </section>}
       </div>
     </main>
-    <MemoryDrawer memory={selected} memories={memories} graph={graph} onClose={()=>setSelected(null)} onSave={saveMemory} onDelete={deleteMemory} onConnect={connectMemories} onReviewAmendment={reviewAmendment} onRevert={revertMemory} onMerge={mergeMemories}/>
+    <MemoryDrawer memory={selected} memories={memories} graph={graph} onClose={()=>setSelected(null)} onSave={saveMemory} onDelete={deleteMemory} onConnect={connectMemories} onReviewAmendment={reviewAmendment} onRevert={revertMemory} onMerge={mergeMemories} onShare={shareMemory}/>
     <CommandBar open={commandOpen} value={commandQuery} onChange={setCommandQuery} memories={memories} onNavigate={navigate} onSelectMemory={setSelected} onClose={()=>setCommandOpen(false)}/>
     <Toast message={notice} onDismiss={()=>setNotice("")}/>
   </div>;
