@@ -140,7 +140,7 @@ test("text search returns only the authenticated agent's memories", async () => 
   const response = await app.inject({
     method: "POST", url: "/api/v1/search",
     headers: { authorization: `Bearer ${tokenA}` },
-    payload: { query: "private note", limit: 20 }
+    payload: { query: "Aster observatory", limit: 20 }
   });
   assert.equal(response.statusCode, 200);
   const body = response.json();
