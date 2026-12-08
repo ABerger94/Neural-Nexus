@@ -1,6 +1,7 @@
 # Neural Nexus implementation roadmap
 
 ## Milestone 1 — Reliable Memory Operations
+
 - [x] Manual memory capture, browse, search, detail, edit and archive
 - [x] SQLite persistence, provenance, version history and amendment review
 - [x] External embedding adapter, cache, semantic recall and lexical fallback
@@ -9,6 +10,7 @@
 - [x] Provider diagnostics and Memory Health dashboard
 
 ## Milestone 2 — Knowledge Intelligence
+
 - [x] Entity schema: canonical entities, aliases and memory-entity mentions
 - [x] Deterministic entity resolution by normalized canonical name and aliases
 - [x] Entity CRUD/read APIs with per-agent isolation
@@ -20,6 +22,7 @@
 - [ ] Graph clusters and entity-centric graph visualization
 
 ## Milestone 3 — Agent Memory Platform
+
 - [x] Per-agent bearer authentication and scoped memory API
 - [x] Meta Muse client contract and integration guide
 - [ ] Wire the client into the actual Meta Muse cloud runtime
@@ -29,6 +32,7 @@
 - [ ] Agent analytics and usage reporting
 
 ## Milestone 4 — Autonomous Maintenance
+
 - [ ] Persistent job queue with leases, retries and idempotency
 - [ ] Scheduled extraction and entity refresh
 - [ ] Stale-memory detection and review queue
@@ -37,6 +41,7 @@
 - [ ] Maintenance settings and operator controls
 
 ## Milestone 5 — Production Readiness
+
 - [ ] Worker architecture and graceful shutdown
 - [ ] Vector indexing abstraction and provider/model versioning
 - [ ] Versioned database migrations
@@ -45,4 +50,5 @@
 - [ ] Deployment hardening and hosted database adapter
 
 ## Current implementation note
+
 Milestone 2 entity foundation is being developed on `milestone-2/entity-intelligence-foundation`. Entity extraction remains approval-gated: candidate entities and mentions are only persisted when the associated memory candidates are approved. Exact normalized-name and alias matches are automatic; fuzzy matches and entity merges must remain reviewable to avoid silently combining distinct real-world entities.

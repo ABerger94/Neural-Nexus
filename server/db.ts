@@ -70,7 +70,11 @@ CREATE TRIGGER IF NOT EXISTS memories_fts_update AFTER UPDATE OF title,content,t
 END;
 INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
 `);
-try { db.exec("ALTER TABLE memory_versions ADD COLUMN changes_json TEXT NOT NULL DEFAULT '{}'"); } catch { /* already migrated */ }
+try {
+  db.exec("ALTER TABLE memory_versions ADD COLUMN changes_json TEXT NOT NULL DEFAULT '{}'");
+} catch {
+  /* already migrated */
+}
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS entities (
@@ -99,4 +103,6 @@ CREATE INDEX IF NOT EXISTS entity_alias_lookup_idx ON entity_aliases(agent_id,en
 CREATE INDEX IF NOT EXISTS memory_entities_entity_idx ON memory_entities(entity_id,memory_id);
 CREATE INDEX IF NOT EXISTS memory_entities_memory_idx ON memory_entities(memory_id,entity_id);
 `);
-export function closeDatabase(){ db.close(); }
+export function closeDatabase() {
+  db.close();
+}

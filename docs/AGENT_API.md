@@ -2,24 +2,33 @@
 
 Base URL: `http://127.0.0.1:4317/api/v1`. Authenticate with `Authorization: Bearer <agent-secret>`. Set `AGENT_API_KEYS` to JSON mapping agent IDs to unique secrets of at least 32 characters.
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | /memories | Create a memory; matching external IDs submit an amendment for review |
-| POST | /memories/batch | Batch create (1–100); matching external IDs submit amendments |
-| GET | /memories/:id | Retrieve an owned or explicitly shared memory |
-| PATCH | /memories/:id | Propose an amendment to an owned or explicitly shared memory (returns 202; does not overwrite) |
-| GET | /amendments/:id | Check the status of an amendment on a memory this agent can access |
-| DELETE | /memories/:id | Archive a memory owned by this agent while preserving its history |
-| POST | /search | Hybrid keyword + semantic search with relevance reranking |\n| POST | /search/evaluate | Evaluate retrieval against labeled relevant-memory IDs (precision, recall, MRR, nDCG) |
-| POST | /recall | Hybrid recall with semantic and keyword fallback |
-| POST | /recall/answer | Grounded AI answer with source IDs |
-| POST | /relationships | Suggest a graph relationship |
-| GET | /agents | Agent memory counts |
+| Method | Endpoint        | Purpose                                                                                        |
+| ------ | --------------- | ---------------------------------------------------------------------------------------------- |
+| POST   | /memories       | Create a memory; matching external IDs submit an amendment for review                          |
+| POST   | /memories/batch | Batch create (1–100); matching external IDs submit amendments                                  |
+| GET    | /memories/:id   | Retrieve an owned or explicitly shared memory                                                  |
+| PATCH  | /memories/:id   | Propose an amendment to an owned or explicitly shared memory (returns 202; does not overwrite) |
+| GET    | /amendments/:id | Check the status of an amendment on a memory this agent can access                             |
+| DELETE | /memories/:id   | Archive a memory owned by this agent while preserving its history                              |
+| POST   | /search         | Hybrid keyword + semantic search with relevance reranking                                      | \n  | POST | /search/evaluate | Evaluate retrieval against labeled relevant-memory IDs (precision, recall, MRR, nDCG) |
+| POST   | /recall         | Hybrid recall with semantic and keyword fallback                                               |
+| POST   | /recall/answer  | Grounded AI answer with source IDs                                                             |
+| POST   | /relationships  | Suggest a graph relationship                                                                   |
+| GET    | /agents         | Agent memory counts                                                                            |
 
 Example memory:
+
 ```json
-{"title":"Project decision","content":"We selected SQLite for local persistence.","tags":["project","decision"],"source":"meta-muse","external_id":"decision-2026-001","metadata":{"project":"Neural Nexus"}}
+{
+  "title": "Project decision",
+  "content": "We selected SQLite for local persistence.",
+  "tags": ["project", "decision"],
+  "source": "meta-muse",
+  "external_id": "decision-2026-001",
+  "metadata": { "project": "Neural Nexus" }
+}
 ```
+
 Use a stable `external_id` to identify the same logical memory across retries. Repeated identical amendment submissions are deduplicated while pending. Memory operations are scoped to the authenticated agent by default. Only the owner can share a memory in its detail drawer by setting `metadata.shared` to `true`; shared memories become readable and searchable by all authenticated agents, and any agent may propose an amendment. Sharing permissions remain owner-controlled and cannot be changed through agent amendments. Agent tokens cannot read or amend another agent's private memories. Archiving remains restricted to the memory's owning agent, and shared memories can only be archived by the owner.
 
 The local desktop API additionally exposes `GET /api/memories`, `POST /api/memories`, `PATCH/DELETE /api/memories/:id`, `GET /api/graph`, `GET /api/stats`, `GET /api/diagnostics`, `GET /api/duplicates`, and extraction review routes. Diagnostics expose provider configuration, recent success/failure latency events, extraction job failures, embedding coverage, and relationship counts without returning provider credentials. Duplicate detection returns exact normalized-content matches and near matches above a configurable threshold; it is read-only and never merges or archives records automatically. Extraction candidates can be edited and selectively approved with `POST /api/extract/:jobId/approve` using `{\"candidates\":[{\"sourceIndex\":0,\"type\":\"fact\",\"title\":\"...\",\"content\":\"...\",\"tags\":[],\"confidence\":0.9}]}`; omitted candidates are rejected, and relationship suggestions are created only when both referenced candidates are approved. `POST /api/extract/:jobId/reject` rejects the entire pending extraction without saving memories. Agent `POST /api/v1/search` and `POST /api/v1/recall` use hybrid retrieval: SQLite FTS5 keyword ranking is fused with semantic embedding similarity when an embedding provider is configured, then reranked using query-term coverage, title matches, and phrase matches. Responses include a `mode` (`keyword`, `semantic`, or `hybrid`) and relevance diagnostics; private memories remain excluded by the agent visibility filter. `POST /api/v1/search/evaluate` accepts labeled `{query,relevantIds}` cases and returns precision@k, recall@k, mean reciprocal rank, and nDCG@k for retrieval regression checks. Those routes are intended only for the localhost-bound desktop interface. They return 404 when `NODE_ENV=production`; do not enable them on the public service.
@@ -52,7 +61,6 @@ Agent PATCH requests are proposals, not direct writes. This includes shared memo
 
 A proposal is rejected with HTTP 409 if the memory changed after the proposal was created; the owner must review the latest version and ask the agent to resubmit. Competing proposals that change the same field to different values are flagged as conflicts. Local owner routes remain disabled unless `ENABLE_LOCAL_WORKSPACE_ROUTES=true` and must only be exposed on the trusted local desktop interface.
 
-
 ## Archiving and restoration
 
 Deleting through the agent API now archives the memory instead of physically deleting it. Archived memories are excluded from normal search and recall, but their version history and source records remain available. The owner can restore an archived memory through the local `POST /api/memories/:id/restore` endpoint or the Memory Library's Archived status filter and detail drawer.
@@ -61,13 +69,13 @@ Deleting through the agent API now archives the memory instead of physically del
 
 Entities are scoped to the authenticated agent. Canonical names are normalized with Unicode NFKC, case folding, and punctuation/whitespace normalization. Resolution uses exact canonical-name or registered-alias matches within the same agent and entity type; the API does not silently fuzzy-merge entities.
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | /entities | List/search the authenticated agent's entities (optional `q`, `type`, `limit`) |
-| POST | /entities | Resolve or create an entity; accepts `name`, `type`, optional `description`, `aliases`, and `confidence` |
-| GET | /entities/:id | Read an entity and its visible memory mentions |
-| POST | /entities/:id/aliases | Add an alias; conflicting aliases return HTTP 409 |
-| GET | /memories/:id/entities | List entity mentions attached to an accessible memory |
-| POST | /memories/:id/entities | Attach an agent-owned entity to an accessible memory |
+| Method | Endpoint               | Purpose                                                                                                  |
+| ------ | ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| GET    | /entities              | List/search the authenticated agent's entities (optional `q`, `type`, `limit`)                           |
+| POST   | /entities              | Resolve or create an entity; accepts `name`, `type`, optional `description`, `aliases`, and `confidence` |
+| GET    | /entities/:id          | Read an entity and its visible memory mentions                                                           |
+| POST   | /entities/:id/aliases  | Add an alias; conflicting aliases return HTTP 409                                                        |
+| GET    | /memories/:id/entities | List entity mentions attached to an accessible memory                                                    |
+| POST   | /memories/:id/entities | Attach an agent-owned entity to an accessible memory                                                     |
 
 Extraction now returns entity candidates and memory-specific mentions alongside memory candidates. The owner approval step resolves entities and writes mention links only for approved memory candidates. Unsupported entity candidates are discarded. Entity merging, fuzzy resolution, and typed entity-to-entity relationships are intentionally not automatic in this initial foundation.
