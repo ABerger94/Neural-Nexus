@@ -8,11 +8,24 @@ type Req=FastifyRequest & {agentId?:string};
 const parse=<T,>(s:string,f:T):T=>{try{return JSON.parse(s) as T}catch{return f}};
 const present=(r:any)=>({id:r.id,type:r.type,title:r.title,content:r.content,tags:parse<string[]>(r.tags_json,[]),source:r.source,agentId:r.agent_id,externalId:r.external_id,confidence:r.confidence,metadata:parse<Record<string,unknown>>(r.metadata_json,{}),status:r.status??"active",createdAt:r.created_at,updatedAt:r.updated_at});
 const schema=z.object({type:z.string().min(1).max(60).default("memory"),title:z.string().trim().min(1).max(300),content:z.string().trim().min(1).max(50000),tags:z.array(z.string().max(80)).max(40).default([]),source:z.string().max(160).optional(),external_id:z.string().max(200).optional(),confidence:z.number().min(0).max(1).optional(),metadata:z.record(z.string(),z.unknown()).default({}),status:z.enum(["active","archived","suggested"]).default("active")});
-function authenticate(req:Req){
- const keys=JSON.parse(process.env.AGENT_API_KEYS??"{}") as Record<string,string>;
+export function loadAgentKeys(raw=process.env.AGENT_API_KEYS):Map<string,Buffer>{
+ if(!raw||!raw.trim())return new Map();
+ let parsed:unknown;
+ try{parsed=JSON.parse(raw);}catch{throw new Error("AGENT_API_KEYS must be a JSON object mapping agent IDs to secrets.");}
+ if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("AGENT_API_KEYS must be a JSON object mapping agent IDs to secrets.");
+ const keys=new Map<string,Buffer>();
+ for(const [id,key] of Object.entries(parsed as Record<string,unknown>)){
+  if(typeof key!=="string"||key.length<32)throw new Error(`AGENT_API_KEYS entry "${id}" must be a string of at least 32 characters.`);
+  if(key.startsWith("REPLACE_WITH")){console.warn(`AGENT_API_KEYS entry "${id}" still uses the placeholder secret from .env.example; that agent is disabled until a real secret is set.`);continue;}
+  keys.set(id,Buffer.from(key));
+ }
+ return keys;
+}
+function authenticate(req:Req,keys:Map<string,Buffer>){
  const token=req.headers.authorization?.startsWith("Bearer ")?req.headers.authorization.slice(7):req.headers["x-api-key"] as string|undefined;
  if(!token)return null;
- for(const [id,key] of Object.entries(keys)){if(typeof key!=="string"||key.length<32)continue;const a=Buffer.from(token),b=Buffer.from(key);if(a.length===b.length&&timingSafeEqual(a,b))return id;}
+ const a=Buffer.from(token);
+ for(const [id,b] of keys){if(a.length===b.length&&timingSafeEqual(a,b))return id;}
  return null;
 }
 function save(agent:string,input:z.infer<typeof schema>,actorType:"user"|"agent"="agent"){
@@ -29,7 +42,7 @@ async function index(agent:string,id:string,title:string,content:string){if(!aiC
 async function hybridSearch(agent:string,query:string,limit:number){
  const scope="(m.agent_id=? OR json_extract(m.metadata_json,'$.shared')=1) AND m.status='active'";
  const lexical:any[]=[];
- const terms=query.toLowerCase().match(/[a-z0-9]{2,}/g)??[];
+ const terms=query.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu)??[];
  const match=[...new Set(terms)].slice(0,12).map(t=>'"'+t.replace(/"/g,'""')+'"').join(' OR ');
  if(match){try{lexical.push(...db.prepare("SELECT m.*,bm25(memories_fts,5.0,1.0,0.5) rank FROM memories_fts JOIN memories m ON m.rowid=memories_fts.rowid WHERE memories_fts MATCH ? AND "+scope+" ORDER BY rank LIMIT ?").all(match,agent,limit*4) as any[]);}catch(error){console.warn("FTS search unavailable; using LIKE fallback:",error);}}
  if(!lexical.length&&terms.length){const rows=db.prepare("SELECT m.* FROM memories m WHERE "+scope+" ORDER BY m.updated_at DESC LIMIT 2000").all(agent) as any[];lexical.push(...rows.map(row=>({...row,rank:-terms.reduce((n,t)=>n+((String(row.title)+" "+String(row.content)+" "+String(row.tags_json)).toLowerCase().split(t).length-1),0)})).filter(r=>r.rank<0).sort((a,b)=>a.rank-b.rank).slice(0,limit*4));}
@@ -38,7 +51,7 @@ async function hybridSearch(agent:string,query:string,limit:number){
  const fused=new Map<string,{row:any,score:number,keywordRank:number|null,semanticScore:number|null}>();
  lexical.forEach((row,i)=>{const prior=fused.get(row.id)??{row,score:0,keywordRank:null,semanticScore:null};prior.score+=1/(60+i+1);prior.keywordRank=i+1;fused.set(row.id,prior);});
  semantic.forEach((row,i)=>{const prior=fused.get(row.id)??{row,score:0,keywordRank:null,semanticScore:null};prior.score+=1/(60+i+1);prior.semanticScore=row.semanticScore;fused.set(row.id,prior);});
- const queryTerms=[...new Set(terms)].slice(0,20),normalizedQuery=query.toLowerCase().replace(/\\s+/g," ").trim();
+ const queryTerms=[...new Set(terms)].slice(0,20),normalizedQuery=query.toLowerCase().replace(/\s+/g," ").trim();
  const reranked=[...fused.values()].map(item=>{
   const title=String(item.row.title).toLowerCase(),body=(String(item.row.content)+" "+String(item.row.tags_json)).toLowerCase();
   const titleHits=queryTerms.filter(term=>title.includes(term)).length,bodyHits=queryTerms.filter(term=>body.includes(term)).length;
@@ -136,7 +149,9 @@ function proposeAmendment(memoryId:string,actor:string,actorType:string,proposal
 }
 
 export async function registerWorkspaceRoutes(app:FastifyInstance){
- app.addHook("preHandler",async(req,reply)=>{if(req.url.startsWith("/api/")&&!req.url.startsWith("/api/v1/")){if(process.env.ENABLE_LOCAL_WORKSPACE_ROUTES!=="true")return reply.code(404).send({error:"not_found"});return;}if(!req.url.startsWith("/api/v1/"))return;const id=authenticate(req as Req);if(!id)return reply.code(401).send({error:"unauthorized"});(req as Req).agentId=id;});
+ const agentKeys=loadAgentKeys();
+ app.get("/api/health",async()=>({ok:true,service:"Neural Nexus"}));
+ app.addHook("preHandler",async(req,reply)=>{const path=req.url.split("?")[0];if(path==="/api/health")return;if(req.url.startsWith("/api/")&&!req.url.startsWith("/api/v1/")){if(process.env.ENABLE_LOCAL_WORKSPACE_ROUTES!=="true")return reply.code(404).send({error:"not_found"});return;}if(!req.url.startsWith("/api/v1/"))return;const id=authenticate(req as Req,agentKeys);if(!id)return reply.code(401).send({error:"unauthorized"});(req as Req).agentId=id;});
  // Local desktop workspace endpoints are bound to localhost by default.
  app.get("/api/memories",async req=>{const q=((req.query as {q?:string}).q??"").trim().slice(0,300),p=`%${q}%`;const rows=q?db.prepare("SELECT * FROM memories WHERE title LIKE ? OR content LIKE ? OR tags_json LIKE ? ORDER BY updated_at DESC LIMIT 250").all(p,p,p):db.prepare("SELECT * FROM memories ORDER BY updated_at DESC LIMIT 250").all();return {memories:(rows as any[]).map(present)};});
  app.post("/api/memories",async(req,reply)=>{const v=schema.safeParse(req.body);if(!v.success)return reply.code(400).send({error:"validation_error",details:v.error.flatten()});const out=save("user",v.data,"user");await index("user",out.id,v.data.title,v.data.content);return reply.code(out.created?201:200).send({ok:true,memoryId:out.id,created:out.created});});

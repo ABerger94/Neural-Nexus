@@ -12,7 +12,7 @@ const tokenA = "agent-a-test-token-0123456789-abcdefghijkl";
 const tokenB = "agent-b-test-token-0123456789-abcdefghijkl";
 process.env.AGENT_API_KEYS = JSON.stringify({ "agent-a": tokenA, "agent-b": tokenB });
 
-const { registerWorkspaceRoutes } = await import("./workspace.js");
+const { registerWorkspaceRoutes, loadAgentKeys } = await import("./workspace.js");
 const { closeDatabase, db } = await import("../db.js");
 const app = Fastify();
 let memoryA = "";
@@ -563,4 +563,62 @@ test("memory entity links enforce memory and entity ownership", async () => {
   assert.equal(listed.json().entities[0].name, "Silver Observatory");
   const denied = await app.inject({ method: "GET", url: "/api/v1/memories/" + memoryA + "/entities", headers: { authorization: "Bearer " + tokenB } });
   assert.equal(denied.statusCode, 404);
+});
+
+test("health check responds when local workspace routes are disabled", async () => {
+  const previousFlag = process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+  try {
+    const health = await app.inject({ method: "GET", url: "/api/health" });
+    assert.equal(health.statusCode, 200);
+    assert.equal(health.json().ok, true);
+    const blocked = await app.inject({ method: "GET", url: "/api/healthz" });
+    assert.equal(blocked.statusCode, 404);
+  } finally {
+    if (previousFlag === undefined) delete process.env.ENABLE_LOCAL_WORKSPACE_ROUTES;
+    else process.env.ENABLE_LOCAL_WORKSPACE_ROUTES = previousFlag;
+  }
+});
+
+test("search finds memories written in non-Latin scripts", async () => {
+  const created = await app.inject({
+    method: "POST", url: "/api/v1/memories",
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Travel note", content: "Встреча в Москва назначена на пятницу." }
+  });
+  assert.equal(created.statusCode, 201);
+  const search = await app.inject({
+    method: "POST", url: "/api/v1/search",
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { query: "москва", limit: 10 }
+  });
+  assert.equal(search.statusCode, 200);
+  assert.ok(search.json().results.some((memory: any) => memory.id === created.json().memoryId));
+});
+
+test("phrase matching ignores extra whitespace in the query", async () => {
+  const created = await app.inject({
+    method: "POST", url: "/api/v1/memories",
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { title: "Lab notebook", content: "Results from the quantum lattice experiment were promising." }
+  });
+  assert.equal(created.statusCode, 201);
+  const search = await app.inject({
+    method: "POST", url: "/api/v1/search",
+    headers: { authorization: `Bearer ${tokenA}` },
+    payload: { query: "quantum   lattice\n experiment", limit: 10 }
+  });
+  assert.equal(search.statusCode, 200);
+  const hit = search.json().results.find((memory: any) => memory.id === created.json().memoryId);
+  assert.ok(hit);
+  assert.ok(hit.relevance >= 0.12, `expected phrase bonus, got relevance ${hit.relevance}`);
+});
+
+test("agent key configuration is validated up front", () => {
+  assert.equal(loadAgentKeys("").size, 0);
+  assert.equal(loadAgentKeys(JSON.stringify({ a: "x".repeat(32) })).size, 1);
+  assert.throws(() => loadAgentKeys("{not json"), /JSON object/);
+  assert.throws(() => loadAgentKeys("[]"), /JSON object/);
+  assert.throws(() => loadAgentKeys(JSON.stringify({ a: "short" })), /at least 32/);
+  assert.equal(loadAgentKeys(JSON.stringify({ a: "REPLACE_WITH_A_LONG_RANDOM_SECRET" })).size, 0);
 });
