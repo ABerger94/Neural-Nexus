@@ -13,6 +13,15 @@ import {
   providerDiagnostics,
 } from "../ai.js";
 import { registerEntityRoutes, resolveOrCreateEntity, linkMemoryEntity } from "../entities.js";
+import {
+  MEMORY_TEMPLATES,
+  templateFor,
+  normalizeFields,
+  fieldsText,
+  templatePromptText,
+  type MemoryFields,
+} from "../templates.js";
+import { registerTopicRoutes } from "../topics.js";
 type Req = FastifyRequest & { agentId?: string };
 const parse = <T>(s: string, f: T): T => {
   try {
@@ -32,6 +41,7 @@ const present = (r: any) => ({
   externalId: r.external_id,
   confidence: r.confidence,
   metadata: parse<Record<string, unknown>>(r.metadata_json, {}),
+  fields: parse<MemoryFields>(r.fields_json ?? "{}", {}),
   status: r.status ?? "active",
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -45,8 +55,18 @@ const schema = z.object({
   external_id: z.string().max(200).optional(),
   confidence: z.number().min(0).max(1).optional(),
   metadata: z.record(z.string(), z.unknown()).default({}),
+  fields: z.record(z.string(), z.unknown()).default({}),
   status: z.enum(["active", "archived", "suggested"]).default("active"),
 });
+/** Strictly validates template fields for API input; returns cleaned fields or a 400 payload. */
+function checkFields(type: string, fields: unknown): { fields: MemoryFields } | { error: object } {
+  const result = normalizeFields(type, fields, "strict");
+  if (result.errors.length)
+    return { error: { error: "invalid_fields", message: result.errors.join("; "), details: result.errors } };
+  return { fields: result.fields };
+}
+/** Drops fields that do not fit the memory's (possibly changed) type. */
+const fitFields = (type: string, fields: unknown) => normalizeFields(type, fields, "lenient").fields;
 export function loadAgentKeys(raw = process.env.AGENT_API_KEYS): Map<string, Buffer> {
   if (!raw || !raw.trim()) return new Map();
   let parsed: unknown;
@@ -100,12 +120,13 @@ function save(agent: string, input: z.infer<typeof schema>, actorType: "user" | 
         "Initial snapshot captured before first amendment",
       );
     db.prepare(
-      "UPDATE memories SET type=?,title=?,content=?,tags_json=?,source=?,confidence=?,metadata_json=?,status=?,updated_at=? WHERE id=?",
+      "UPDATE memories SET type=?,title=?,content=?,tags_json=?,fields_json=?,source=?,confidence=?,metadata_json=?,status=?,updated_at=? WHERE id=?",
     ).run(
       input.type,
       input.title,
       input.content,
       JSON.stringify(input.tags),
+      JSON.stringify(fitFields(input.type, input.fields)),
       input.source ?? agent,
       input.confidence ?? null,
       JSON.stringify(metadata),
@@ -125,13 +146,14 @@ function save(agent: string, input: z.infer<typeof schema>, actorType: "user" | 
     return { id: old.id, created: false };
   }
   db.prepare(
-    "INSERT INTO memories(id,type,title,content,tags_json,source,agent_id,external_id,confidence,metadata_json,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO memories(id,type,title,content,tags_json,fields_json,source,agent_id,external_id,confidence,metadata_json,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
   ).run(
     id,
     input.type,
     input.title,
     input.content,
     JSON.stringify(input.tags),
+    JSON.stringify(fitFields(input.type, input.fields)),
     input.source ?? agent,
     agent,
     input.external_id ?? null,
@@ -178,9 +200,11 @@ function suggestRelationships(_agent: string, id: string, vector: number[]) {
 }
 async function index(agent: string, id: string, title: string, content: string) {
   if (!aiConfigured()) return;
+  const row = db.prepare("SELECT type,fields_json FROM memories WHERE id=?").get(id) as any;
+  const structured = row ? fieldsText(row.type, parse<MemoryFields>(row.fields_json, {})) : "";
   let vector: number[] | undefined;
   try {
-    vector = await embedMemory(id, title, content);
+    vector = await embedMemory(id, title, structured ? content + "\n" + structured : content);
   } catch (e) {
     console.error("Embedding deferred:", e);
   }
@@ -204,7 +228,7 @@ async function hybridSearch(agent: string, query: string, limit: number) {
       lexical.push(
         ...(db
           .prepare(
-            "SELECT m.*,bm25(memories_fts,5.0,1.0,0.5) rank FROM memories_fts JOIN memories m ON m.rowid=memories_fts.rowid WHERE memories_fts MATCH ? AND " +
+            "SELECT m.*,bm25(memories_fts,5.0,1.0,0.5,1.0) rank FROM memories_fts JOIN memories m ON m.rowid=memories_fts.rowid WHERE memories_fts MATCH ? AND " +
               scope +
               " ORDER BY rank LIMIT ?",
           )
@@ -278,7 +302,13 @@ async function hybridSearch(agent: string, query: string, limit: number) {
   const reranked = [...fused.values()]
     .map((item) => {
       const title = String(item.row.title).toLowerCase(),
-        body = (String(item.row.content) + " " + String(item.row.tags_json)).toLowerCase();
+        body = (
+          String(item.row.content) +
+          " " +
+          String(item.row.tags_json) +
+          " " +
+          fieldsText(item.row.type, parse<MemoryFields>(item.row.fields_json ?? "{}", {}))
+        ).toLowerCase();
       const titleHits = queryTerms.filter((term) => title.includes(term)).length,
         bodyHits = queryTerms.filter((term) => body.includes(term)).length;
       const coverage = queryTerms.length ? (titleHits * 1.8 + bodyHits) / (queryTerms.length * 2.8) : 0;
@@ -303,8 +333,16 @@ async function hybridSearch(agent: string, query: string, limit: number) {
   };
 }
 const EXTRACT_PROMPT =
-  "Extract durable facts, preferences, decisions, entities and project context from the text. Ignore transient chatter. Do not invent facts; preserve uncertainty.\nReturn JSON with memories:[{type,title,content,tags,confidence}], relationships:[{from,to,label,confidence}], entities:[{name,type,description,aliases}], and mentions:[{memoryIndex,entityIndex,mention,role,confidence}]. Entity types should be person, organization, project, product, technology, place, event, concept, or other. Use canonical entity names consistently; put nicknames and alternate spellings in aliases. Each mention must reference a valid zero-based memoryIndex and entityIndex. Only extract entities explicitly supported by the source and only link a mention to the memory that supports it. Do not infer relationships between entities.";
-type ExtractedMemory = { type: string; title: string; content: string; tags: string[]; confidence: number };
+  "Extract durable facts, preferences, decisions, entities and project context from the text. Ignore transient chatter. Do not invent facts; preserve uncertainty.\nReturn JSON with memories:[{type,title,content,tags,confidence,fields}], relationships:[{from,to,label,confidence}], entities:[{name,type,description,aliases}], and mentions:[{memoryIndex,entityIndex,mention,role,confidence}]. Entity types should be person, organization, project, product, technology, place, event, concept, or other. Use canonical entity names consistently; put nicknames and alternate spellings in aliases. Each mention must reference a valid zero-based memoryIndex and entityIndex. Only extract entities explicitly supported by the source and only link a mention to the memory that supports it. Do not infer relationships between entities.\nWhen a memory is about a person, decision, recipe or project, set its type to that word and fill fields with the matching template keys below, using only details stated in the text; leave out unknown fields. Other memory types have no fields.\n" +
+  templatePromptText();
+type ExtractedMemory = {
+  type: string;
+  title: string;
+  content: string;
+  tags: string[];
+  confidence: number;
+  fields: MemoryFields;
+};
 type ExtractedRelationship = { from: number; to: number; label: string; confidence: number };
 type ExtractedEntity = { name: string; type: string; description?: string; aliases: string[]; confidence: number };
 type ExtractedMention = { memoryIndex: number; entityIndex: number; mention: string; role: string; confidence: number };
@@ -330,12 +368,15 @@ function normalizeExtraction(raw: any): {
           .filter(Boolean)
           .slice(0, 40)
       : [];
+    const rawType = (String(m?.type ?? m?.category ?? "memory").trim() || "memory").slice(0, 60);
+    const type = templateFor(rawType)?.type ?? rawType;
     memories.push({
-      type: (String(m?.type ?? m?.category ?? "memory").trim() || "memory").slice(0, 60),
+      type,
       title,
       content,
       tags,
       confidence: clamp(m?.confidence),
+      fields: fitFields(type, m?.fields),
     });
   }
   const resolve = (v: unknown): number => {
@@ -497,7 +538,7 @@ function recordVersion(
     before: any = previous ? snapshot(previous) : null,
     changes: Record<string, { from: unknown; to: unknown }> = {};
   if (before)
-    for (const key of ["type", "title", "content", "tags", "source", "confidence", "metadata", "status"]) {
+    for (const key of ["type", "title", "content", "tags", "fields", "source", "confidence", "metadata", "status"]) {
       if (JSON.stringify(before[key]) !== JSON.stringify(current[key]))
         changes[key] = { from: before[key], to: current[key] };
     }
@@ -588,19 +629,30 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
   app.get("/api/memories", async (req) => {
     const q = ((req.query as { q?: string }).q ?? "").trim().slice(0, 300),
       p = `%${q}%`;
+    const select =
+      "SELECT m.*,mt.topic_id,mt.pinned topic_pinned FROM memories m LEFT JOIN memory_topics mt ON mt.memory_id=m.id";
     const rows = q
       ? db
           .prepare(
-            "SELECT * FROM memories WHERE title LIKE ? OR content LIKE ? OR tags_json LIKE ? ORDER BY updated_at DESC LIMIT 250",
+            select +
+              " WHERE m.title LIKE ? OR m.content LIKE ? OR m.tags_json LIKE ? OR m.fields_json LIKE ? ORDER BY m.updated_at DESC LIMIT 250",
           )
-          .all(p, p, p)
-      : db.prepare("SELECT * FROM memories ORDER BY updated_at DESC LIMIT 250").all();
-    return { memories: (rows as any[]).map(present) };
+          .all(p, p, p, p)
+      : db.prepare(select + " ORDER BY m.updated_at DESC LIMIT 250").all();
+    return {
+      memories: (rows as any[]).map((r) => ({
+        ...present(r),
+        topicId: r.topic_id ?? null,
+        topicPinned: r.topic_pinned === 1,
+      })),
+    };
   });
   app.post("/api/memories", async (req, reply) => {
     const v = schema.safeParse(req.body);
     if (!v.success) return reply.code(400).send({ error: "validation_error", details: v.error.flatten() });
-    const out = save("user", v.data, "user");
+    const checked = checkFields(v.data.type, v.data.fields);
+    if ("error" in checked) return reply.code(400).send(checked.error);
+    const out = save("user", { ...v.data, fields: checked.fields }, "user");
     await index("user", out.id, v.data.title, v.data.content);
     return reply.code(out.created ? 201 : 200).send({ ok: true, memoryId: out.id, created: out.created });
   });
@@ -616,6 +668,12 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
       confidence: old.confidence ?? undefined,
       ...patch.data,
     });
+    let fields: MemoryFields;
+    if (patch.data.fields !== undefined) {
+      const checked = checkFields(v.type, patch.data.fields);
+      if ("error" in checked) return reply.code(400).send(checked.error);
+      fields = checked.fields;
+    } else fields = fitFields(v.type, v.fields);
     if (!(db.prepare("SELECT COUNT(*) n FROM memory_versions WHERE memory_id=?").get(id) as any).n)
       recordVersion(
         old,
@@ -626,12 +684,13 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
       );
     const now = new Date().toISOString();
     db.prepare(
-      "UPDATE memories SET type=?,title=?,content=?,tags_json=?,confidence=?,metadata_json=?,status=?,updated_at=? WHERE id=?",
+      "UPDATE memories SET type=?,title=?,content=?,tags_json=?,fields_json=?,confidence=?,metadata_json=?,status=?,updated_at=? WHERE id=?",
     ).run(
       v.type,
       v.title,
       v.content,
       JSON.stringify(v.tags),
+      JSON.stringify(fields),
       v.confidence ?? null,
       JSON.stringify(v.metadata),
       v.status,
@@ -717,12 +776,13 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
     const v = JSON.parse(version.snapshot_json);
     const now = new Date().toISOString();
     db.prepare(
-      "UPDATE memories SET type=?,title=?,content=?,tags_json=?,source=?,confidence=?,metadata_json=?,status=?,updated_at=? WHERE id=?",
+      "UPDATE memories SET type=?,title=?,content=?,tags_json=?,fields_json=?,source=?,confidence=?,metadata_json=?,status=?,updated_at=? WHERE id=?",
     ).run(
       v.type,
       v.title,
       v.content,
       JSON.stringify(v.tags ?? []),
+      JSON.stringify(fitFields(v.type, v.fields ?? {})),
       v.source,
       v.confidence ?? null,
       JSON.stringify(v.metadata ?? {}),
@@ -760,12 +820,10 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
         db.prepare(
           "INSERT INTO memory_conflicts(id,memory_id,amendment_ids_json,status,created_at) VALUES(?,?,?,'open',?)",
         ).run(randomUUID(), a.memory_id, JSON.stringify([id]), now);
-        return reply
-          .code(409)
-          .send({
-            error: "stale_amendment_conflict",
-            message: "Memory changed after this amendment was proposed. Review the latest version before approving.",
-          });
+        return reply.code(409).send({
+          error: "stale_amendment_conflict",
+          message: "Memory changed after this amendment was proposed. Review the latest version before approving.",
+        });
       }
       const proposal = JSON.parse(a.proposal_json);
       const v = schema.parse({
@@ -783,12 +841,13 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
           "Initial snapshot captured before first amendment",
         );
       db.prepare(
-        "UPDATE memories SET type=?,title=?,content=?,tags_json=?,confidence=?,metadata_json=?,status=?,updated_at=? WHERE id=?",
+        "UPDATE memories SET type=?,title=?,content=?,tags_json=?,fields_json=?,confidence=?,metadata_json=?,status=?,updated_at=? WHERE id=?",
       ).run(
         v.type,
         v.title,
         v.content,
         JSON.stringify(v.tags),
+        JSON.stringify(fitFields(v.type, v.fields)),
         v.confidence ?? null,
         JSON.stringify(v.metadata),
         v.status,
@@ -898,10 +957,13 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
       : d.content.includes(p.content)
         ? d.content
         : `${p.content}\n\nAdditional context from merged memory:\n${d.content}`;
+    // Primary field values win; the duplicate fills gaps when it fits the primary's template.
+    const fields = { ...fitFields(p.type, d.fields), ...fitFields(p.type, p.fields) };
     const now = new Date().toISOString();
-    db.prepare("UPDATE memories SET content=?,tags_json=?,metadata_json=?,updated_at=? WHERE id=?").run(
+    db.prepare("UPDATE memories SET content=?,tags_json=?,fields_json=?,metadata_json=?,updated_at=? WHERE id=?").run(
       content,
       JSON.stringify(tags),
+      JSON.stringify(fields),
       JSON.stringify({
         ...p.metadata,
         mergedSources: [...(Array.isArray(p.metadata.mergedSources) ? p.metadata.mergedSources : []), duplicate.id],
@@ -945,7 +1007,9 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
   app.get("/api/graph", async (req) => {
     const limit = Math.min(Number((req.query as { limit?: string }).limit ?? 300), 500);
     const nodes = db
-      .prepare("SELECT * FROM memories WHERE status!='archived' ORDER BY updated_at DESC LIMIT ?")
+      .prepare(
+        "SELECT m.*,mt.topic_id FROM memories m LEFT JOIN memory_topics mt ON mt.memory_id=m.id WHERE m.status!='archived' ORDER BY m.updated_at DESC LIMIT ?",
+      )
       .all(limit) as any[];
     const ids = nodes.map((n) => n.id);
     const edges = ids.length
@@ -962,6 +1026,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
         title: n.title,
         source: n.source,
         status: n.status ?? "active",
+        topicId: n.topic_id ?? null,
       })),
       edges: (edges as any[]).map((e) => ({
         id: e.id,
@@ -1095,23 +1160,19 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
         .code(400)
         .send({ error: "validation_error", message: "Paste at least 20 characters of source text (maximum 20,000)." });
     if (!chatConfigured())
-      return reply
-        .code(503)
-        .send({
-          error: "ai_not_configured",
-          message:
-            "AI extraction is not configured. Add an OpenRouter or Gemini chat API key and chat model in the server environment.",
-        });
+      return reply.code(503).send({
+        error: "ai_not_configured",
+        message:
+          "AI extraction is not configured. Add an OpenRouter or Gemini chat API key and chat model in the server environment.",
+      });
     try {
       const extracted = normalizeExtraction(await chatJson<any>(EXTRACT_PROMPT, b.data.text));
       if (!extracted.memories.length)
-        return reply
-          .code(422)
-          .send({
-            error: "no_candidates",
-            message:
-              "The AI response did not contain any usable memory candidates. Try adding more context or clearer factual statements.",
-          });
+        return reply.code(422).send({
+          error: "no_candidates",
+          message:
+            "The AI response did not contain any usable memory candidates. Try adding more context or clearer factual statements.",
+        });
       const job = randomUUID(),
         now = new Date().toISOString();
       db.prepare(
@@ -1158,6 +1219,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
       content: z.string().trim().min(1).max(50000),
       tags: z.array(z.string().max(80)).max(40),
       confidence: z.number().min(0).max(1),
+      fields: z.record(z.string(), z.unknown()).optional(),
     });
     const body = z
       .object({ candidates: z.array(candidateSchema).max(200) })
@@ -1167,16 +1229,19 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
     const candidates =
       body.data?.candidates ?? (result.memories ?? []).map((m: any, sourceIndex: number) => ({ ...m, sourceIndex }));
     if (!candidates.length)
-      return reply
-        .code(400)
-        .send({
-          error: "no_candidates_selected",
-          message: "Select at least one candidate to approve, or reject the extraction.",
-        });
+      return reply.code(400).send({
+        error: "no_candidates_selected",
+        message: "Select at least one candidate to approve, or reject the extraction.",
+      });
     if (new Set(candidates.map((c) => c.sourceIndex)).size !== candidates.length)
       return reply.code(400).send({ error: "duplicate_candidate_index" });
     if (candidates.some((c) => c.sourceIndex >= (result.memories ?? []).length))
       return reply.code(400).send({ error: "invalid_candidate_index" });
+    for (const candidate of candidates) {
+      const checked = checkFields(candidate.type, candidate.fields ?? {});
+      if ("error" in checked) return reply.code(400).send(checked.error);
+      candidate.fields = checked.fields;
+    }
     const saved = db.transaction(() => {
       const ids = new Map<number, string>();
       for (const candidate of candidates) {
@@ -1324,8 +1389,11 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
   });
   app.get("/api/v1/health", async (req) => ({ ok: true, agent: (req as Req).agentId }));
   app.post("/api/v1/memories", async (req, reply) => {
-    const v = schema.safeParse(req.body);
-    if (!v.success) return reply.code(400).send({ error: "validation_error", details: v.error.flatten() });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const checked = checkFields(parsed.data.type, parsed.data.fields);
+    if ("error" in checked) return reply.code(400).send(checked.error);
+    const v = { data: { ...parsed.data, fields: checked.fields } };
     const agent = (req as Req).agentId!;
     const existing = v.data.external_id
       ? (db.prepare("SELECT * FROM memories WHERE agent_id=? AND external_id=?").get(agent, v.data.external_id) as any)
@@ -1336,6 +1404,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
         title: v.data.title,
         content: v.data.content,
         tags: v.data.tags,
+        fields: v.data.fields,
         confidence: v.data.confidence,
         metadata: v.data.metadata,
         status: v.data.status,
@@ -1348,16 +1417,14 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
         existing.updated_at,
         "Agent POST upsert proposed as amendment",
       );
-      return reply
-        .code(202)
-        .send({
-          ok: true,
-          memoryId: existing.id,
-          created: false,
-          status: "pending_review",
-          amendmentId: result.id,
-          conflictDetected: result.conflict,
-        });
+      return reply.code(202).send({
+        ok: true,
+        memoryId: existing.id,
+        created: false,
+        status: "pending_review",
+        amendmentId: result.id,
+        conflictDetected: result.conflict,
+      });
     }
     const out = save(agent, v.data);
     await index(agent, out.id, v.data.title, v.data.content);
@@ -1366,6 +1433,11 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
   app.post("/api/v1/memories/batch", async (req, reply) => {
     const v = z.object({ memories: z.array(schema).min(1).max(100) }).safeParse(req.body);
     if (!v.success) return reply.code(400).send({ error: "validation_error", details: v.error.flatten() });
+    for (let i = 0; i < v.data.memories.length; i++) {
+      const checked = checkFields(v.data.memories[i].type, v.data.memories[i].fields);
+      if ("error" in checked) return reply.code(400).send({ ...checked.error, index: i });
+      v.data.memories[i].fields = checked.fields;
+    }
     const agent = (req as Req).agentId!;
     const out = db.transaction((items: z.infer<typeof schema>[]) =>
       items.map((x) => {
@@ -1378,6 +1450,7 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
             title: x.title,
             content: x.content,
             tags: x.tags,
+            fields: x.fields,
             confidence: x.confidence,
             metadata: x.metadata,
             status: x.status,
@@ -1424,6 +1497,11 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
     if (!old || (old.agent_id !== agent && !isShared(old))) return reply.code(404).send({ error: "not_found" });
     const p = schema.partial().safeParse(req.body);
     if (!p.success) return reply.code(400).send({ error: "validation_error", details: p.error.flatten() });
+    if (p.data.fields !== undefined) {
+      const checked = checkFields(p.data.type ?? old.type, p.data.fields);
+      if ("error" in checked) return reply.code(400).send(checked.error);
+      p.data.fields = checked.fields;
+    }
     const proposal = preserveAgentMetadata(old, { ...p.data });
     if (!Object.keys(proposal).length) return reply.code(400).send({ error: "empty_amendment" });
     const result = proposeAmendment(id, agent, "agent", proposal, old.updated_at, "Agent-proposed amendment");
@@ -1568,5 +1646,8 @@ export async function registerWorkspaceRoutes(app: FastifyInstance) {
         .all(agent),
     };
   });
+  app.get("/api/templates", async () => ({ templates: MEMORY_TEMPLATES }));
+  app.get("/api/v1/templates", async () => ({ templates: MEMORY_TEMPLATES }));
+  registerTopicRoutes(app);
   await registerEntityRoutes(app);
 }

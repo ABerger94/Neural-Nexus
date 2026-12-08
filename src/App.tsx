@@ -1,14 +1,24 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { ReactFlow, Background, Controls, MiniMap, MarkerType, type Edge, type Node } from "@xyflow/react";
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  MiniMap,
+  MarkerType,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import Sidebar from "./components/Sidebar";
 import CommandBar from "./components/CommandBar";
 import MemoryLibrary from "./components/MemoryLibrary";
-import MemoryDrawer from "./components/MemoryDrawer";
+import MemoryDrawer, { type MemoryEdit } from "./components/MemoryDrawer";
+import { TemplateFieldsEditor, TypeSelect, compactFields, fitFields, templateFor } from "./components/TemplateFields";
 import Toast from "./components/Toast";
 import { typeColor } from "./types";
-import type { Graph, Memory, Stats } from "./types";
+import type { Graph, Memory, MemoryFields, MemoryTemplate, Stats, Topic } from "./types";
 
 type Tab = "Overview" | "Memories" | "Add knowledge" | "Knowledge Graph" | "Ask Nexus" | "Agents";
 type Message = {
@@ -20,6 +30,29 @@ type Message = {
 };
 const API = "";
 const makeId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+// Topic map layout: each topic is a rounded area holding its memories in a small grid.
+const CARD_W = 230,
+  CELL_W = 262,
+  CELL_H = 132,
+  AREA_PAD = 26,
+  AREA_HEADER = 62,
+  AREA_GAP = 90,
+  TARGET_ASPECT = 1.9; // roughly the graph canvas's width / height
+const UNASSIGNED = "unassigned";
+const areaId = (topicId: string) => `topic-area:${topicId}`;
+type AreaData = { name: string; color: string; count: number; keywords: string[] };
+function TopicAreaNode({ data }: NodeProps) {
+  const d = data as unknown as AreaData;
+  return (
+    <div className="topic-area-label" style={{ color: d.color }}>
+      <b>{d.name}</b>
+      <span>{d.count}</span>
+      {d.keywords.length > 0 && <small>{d.keywords.slice(0, 4).join(" · ")}</small>}
+    </div>
+  );
+}
+const nodeTypes = { topicArea: TopicAreaNode };
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("Overview");
@@ -49,6 +82,16 @@ export default function App() {
   const [graphQuery, setGraphQuery] = useState("");
   const [graphType, setGraphType] = useState("all");
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<MemoryTemplate[]>([]);
+  const [topics, setTopics] = useState<Topic[]>([]);
+  const [unassignedCount, setUnassignedCount] = useState(0);
+  const [groupBy, setGroupBy] = useState<"topic" | "type">("topic");
+  const [focusTopic, setFocusTopic] = useState<string | null>(null);
+  const [topicBusy, setTopicBusy] = useState(false);
+  const [renamingTopic, setRenamingTopic] = useState<{ id: string; name: string } | null>(null);
+  const [newTopicName, setNewTopicName] = useState("");
+  const [captureType, setCaptureType] = useState("memory");
+  const [captureFields, setCaptureFields] = useState<MemoryFields>({});
   const [relationshipReview, setRelationshipReview] = useState<{
     edgeId: string;
     source: Memory | null;
@@ -64,22 +107,34 @@ export default function App() {
   }, []);
   const refresh = useCallback(async () => {
     try {
-      const [memoryResponse, graphResponse, statsResponse, healthResponse, duplicatesResponse] = await Promise.all([
-        fetch(`${API}/api/memories?q=${encodeURIComponent(query)}`),
-        fetch("/api/graph?limit=350"),
-        fetch("/api/stats"),
-        fetch("/api/diagnostics"),
-        fetch("/api/duplicates?limit=8"),
-      ]);
-      if (!memoryResponse.ok || !graphResponse.ok || !statsResponse.ok || !healthResponse.ok || !duplicatesResponse.ok)
+      const [memoryResponse, graphResponse, statsResponse, healthResponse, duplicatesResponse, topicsResponse] =
+        await Promise.all([
+          fetch(`${API}/api/memories?q=${encodeURIComponent(query)}`),
+          fetch("/api/graph?limit=350"),
+          fetch("/api/stats"),
+          fetch("/api/diagnostics"),
+          fetch("/api/duplicates?limit=8"),
+          fetch("/api/topics"),
+        ]);
+      if (
+        !memoryResponse.ok ||
+        !graphResponse.ok ||
+        !statsResponse.ok ||
+        !healthResponse.ok ||
+        !duplicatesResponse.ok ||
+        !topicsResponse.ok
+      )
         throw new Error("Workspace API unavailable");
-      const [m, g, s, h, d] = await Promise.all([
+      const [m, g, s, h, d, t] = await Promise.all([
         memoryResponse.json(),
         graphResponse.json(),
         statsResponse.json(),
         healthResponse.json(),
         duplicatesResponse.json(),
+        topicsResponse.json(),
       ]);
+      setTopics(t.topics ?? []);
+      setUnassignedCount(t.unassigned ?? 0);
       setMemories(m.memories ?? []);
       setGraph(g);
       setStats(s);
@@ -95,7 +150,15 @@ export default function App() {
   }, [query]);
   useEffect(() => {
     void refresh();
+    fetch("/api/templates")
+      .then((r) => (r.ok ? r.json() : { templates: [] }))
+      .then((data) => setTemplates(data.templates ?? []))
+      .catch(() => setTemplates([]));
   }, []);
+  // Keep the open drawer in sync with reloaded memories (fields, topic, edits).
+  useEffect(() => {
+    setSelected((current) => (current ? (memories.find((m) => m.id === current.id) ?? current) : current));
+  }, [memories]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -177,14 +240,110 @@ export default function App() {
       new Set(focusId ? graph.edges.filter((e) => e.source === focusId || e.target === focusId).map((e) => e.id) : []),
     [graph.edges, focusId],
   );
-  const nodes = useMemo<Node[]>(
+  const topicById = useMemo(() => new Map(topics.map((t) => [t.id, t])), [topics]);
+  const byTopic = groupBy === "topic" && topics.length > 0;
+  // Topic areas: one rounded region per topic, packed left to right into rows. Memory
+  // positions are relative to their area, so React Flow draws them inside it.
+  const topicLayout = useMemo(() => {
+    if (!byTopic) return null;
+    const groups = new Map<string, typeof visibleGraphNodes>();
+    for (const node of visibleGraphNodes) {
+      const key = node.topicId && topicById.has(node.topicId) ? node.topicId : UNASSIGNED;
+      groups.set(key, [...(groups.get(key) ?? []), node]);
+    }
+    const order = [
+      ...topics.map((t) => t.id).filter((id) => groups.has(id)),
+      ...(groups.has(UNASSIGNED) ? [UNASSIGNED] : []),
+    ];
+    const areas: { id: string; x: number; y: number; width: number; height: number; count: number }[] = [];
+    const children = new Map<string, { parent: string; x: number; y: number }>();
+    const sizes = order.map((id) => {
+      const count = groups.get(id)!.length;
+      const columns = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(count))));
+      return {
+        columns,
+        width: AREA_PAD * 2 + (columns - 1) * CELL_W + CARD_W,
+        height: AREA_HEADER + AREA_PAD + Math.ceil(count / columns) * CELL_H,
+      };
+    });
+    // Wrap rows so the whole map comes out about as wide as the canvas is, relative to its height.
+    const totalArea = sizes.reduce((n, a) => n + (a.width + AREA_GAP) * (a.height + AREA_GAP), 0);
+    const rowWidth = Math.max(...sizes.map((a) => a.width), Math.sqrt(totalArea * TARGET_ASPECT));
+    let x = 0,
+      y = 0,
+      rowHeight = 0;
+    for (const [index, id] of order.entries()) {
+      const items = groups.get(id)!;
+      const { columns, width, height } = sizes[index];
+      if (x > 0 && x + width > rowWidth) {
+        x = 0;
+        y += rowHeight + AREA_GAP;
+        rowHeight = 0;
+      }
+      areas.push({ id, x, y, width, height, count: items.length });
+      items.forEach((node, index) =>
+        children.set(node.id, {
+          parent: areaId(id),
+          x: AREA_PAD + (index % columns) * CELL_W,
+          y: AREA_HEADER + Math.floor(index / columns) * CELL_H,
+        }),
+      );
+      x += width + AREA_GAP;
+      rowHeight = Math.max(rowHeight, height);
+    }
+    return { areas, children };
+  }, [byTopic, visibleGraphNodes, topics, topicById]);
+  const topicMemberIds = useMemo(
     () =>
-      visibleGraphNodes.map((n) => {
+      new Set(
+        focusTopic
+          ? visibleGraphNodes
+              .filter((n) =>
+                focusTopic === UNASSIGNED ? !n.topicId || !topicById.has(n.topicId) : n.topicId === focusTopic,
+              )
+              .map((n) => n.id)
+          : [],
+      ),
+    [focusTopic, visibleGraphNodes, topicById],
+  );
+  const nodes = useMemo<Node[]>(
+    () => [
+      ...(topicLayout?.areas ?? []).map((area): Node => {
+        const topic = topicById.get(area.id);
+        const color = topic?.color ?? "#8ba1b5";
+        const dimmed = (focusTopic && focusTopic !== area.id) || (focusId && !focusTopic);
+        return {
+          id: areaId(area.id),
+          type: "topicArea",
+          position: { x: area.x, y: area.y },
+          data: {
+            name: topic?.name ?? "Not in a topic yet",
+            color,
+            count: area.count,
+            keywords: topic?.keywords ?? [],
+          },
+          selectable: false,
+          zIndex: -1,
+          style: {
+            width: area.width,
+            height: area.height,
+            background: `${color}14`,
+            border: `1.5px ${topic ? "solid" : "dashed"} ${color}${focusTopic === area.id ? "cc" : "55"}`,
+            borderRadius: 26,
+            opacity: dimmed ? 0.45 : 1,
+            transition: "opacity 180ms ease, border-color 180ms ease",
+          },
+        };
+      }),
+      ...visibleGraphNodes.map((n): Node => {
         const isSelected = focusId === n.id;
         const isConnected = connectedNodeIds.has(n.id);
+        const child = topicLayout?.children.get(n.id);
+        const outOfTopic = focusTopic !== null && !topicMemberIds.has(n.id);
         return {
           id: n.id,
-          position: graphPositions.get(n.id) ?? { x: 0, y: 0 },
+          ...(child ? { parentId: child.parent, extent: "parent" as const } : {}),
+          position: child ? { x: child.x, y: child.y } : (graphPositions.get(n.id) ?? { x: 0, y: 0 }),
           data: { label: n.title, type: n.type },
           style: {
             background: isSelected ? "#1b4054" : isConnected ? "#153247" : "#122538",
@@ -204,12 +363,13 @@ export default function App() {
               : isConnected
                 ? `0 0 18px ${typeColor(n.type)}55`
                 : "0 8px 24px #02081166",
-            opacity: focusId && !isConnected ? 0.14 : 1,
+            opacity: (focusId && !isConnected) || (!focusId && outOfTopic) ? 0.14 : 1,
             transition: "opacity 180ms ease, box-shadow 180ms ease, background 180ms ease",
           },
         };
       }),
-    [visibleGraphNodes, graphPositions, focusId, connectedNodeIds],
+    ],
+    [visibleGraphNodes, graphPositions, focusId, connectedNodeIds, topicLayout, topicById, focusTopic, topicMemberIds],
   );
   const edges = useMemo<Edge[]>(
     () =>
@@ -259,13 +419,19 @@ export default function App() {
             .map((x) => x.trim())
             .filter(Boolean),
           source: "manual",
+          type: captureType,
+          fields: compactFields(captureFields),
           metadata: { capturedIn: "Neural Nexus" },
         }),
       });
-      if (!r.ok) throw new Error("Memory could not be saved");
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        throw new Error(data.message ?? "Memory could not be saved");
+      }
       setTitle("");
       setContent("");
       setTags("");
+      setCaptureFields({});
       setNotice("Memory saved to your library");
       await refresh();
       setTab("Memories");
@@ -320,7 +486,7 @@ export default function App() {
     try {
       const candidates = (extraction.candidates ?? [])
         .filter((candidate: any) => candidate.selected)
-        .map(({ selected, ...candidate }: any) => candidate);
+        .map(({ selected, ...candidate }: any) => ({ ...candidate, fields: compactFields(candidate.fields ?? {}) }));
       if (!candidates.length) throw new Error("Select at least one candidate, or reject the extraction.");
       const r = await fetch(`/api/extract/${extraction.jobId}/approve`, {
         method: "POST",
@@ -388,16 +554,95 @@ export default function App() {
       setBusy(false);
     }
   }
-  async function saveMemory(id: string, nextTitle: string, nextContent: string) {
+  async function saveMemory(id: string, edit: MemoryEdit) {
     const r = await fetch(`/api/memories/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: nextTitle, content: nextContent }),
+      body: JSON.stringify(edit),
     });
-    if (!r.ok) throw new Error("Unable to update memory");
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}));
+      setNotice(data.message ?? "Unable to update memory");
+      throw new Error(data.message ?? "Unable to update memory");
+    }
     await refresh();
-    setSelected((current) => (current?.id === id ? { ...current, title: nextTitle, content: nextContent } : current));
+    setSelected((current) => (current?.id === id ? { ...current, ...edit } : current));
     setNotice("Memory updated");
+  }
+  async function topicRequest(url: string, method: string, body?: unknown) {
+    const r = await fetch(url, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.message ?? data.error ?? "Topic update failed");
+    return data;
+  }
+  async function rebuildTopics() {
+    setTopicBusy(true);
+    try {
+      const data = await topicRequest("/api/topics/rebuild", "POST", {});
+      await refresh();
+      setGroupBy("topic");
+      setFocusTopic(null);
+      setNotice(
+        data.topicCount
+          ? `Grouped ${data.assigned} memories into ${data.topicCount} topics using ${data.method === "embeddings" ? "semantic embeddings" : "keywords"}` +
+              (data.aiNamed ? "; names suggested by AI." : ".") +
+              (data.aiError ? " AI naming failed, so keyword names were used." : "")
+          : "Add at least three memories to build topics.",
+      );
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Could not build topics");
+    } finally {
+      setTopicBusy(false);
+    }
+  }
+  async function renameTopic(id: string, name: string) {
+    try {
+      await topicRequest(`/api/topics/${id}`, "PATCH", { name });
+      setRenamingTopic(null);
+      await refresh();
+      setNotice("Topic renamed. The name stays when topics are rebuilt.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Rename failed");
+    }
+  }
+  async function deleteTopic(id: string) {
+    try {
+      await topicRequest(`/api/topics/${id}`, "DELETE");
+      if (focusTopic === id) setFocusTopic(null);
+      await refresh();
+      setNotice("Topic removed. Its memories are no longer in a topic.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Delete failed");
+    }
+  }
+  async function createTopic() {
+    const name = newTopicName.trim();
+    if (!name) return;
+    try {
+      await topicRequest("/api/topics", "POST", { name });
+      setNewTopicName("");
+      await refresh();
+      setNotice(`Created “${name}”. Move memories into it from their detail panel.`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Could not create topic");
+    }
+  }
+  async function moveMemoryTopic(memoryId: string, topicId: string | null) {
+    try {
+      await topicRequest(`/api/memories/${memoryId}/topic`, "PUT", { topicId });
+      await refresh();
+      setNotice(
+        topicId
+          ? "Memory moved. It will stay in this topic when topics are rebuilt."
+          : "Memory removed from its topic.",
+      );
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Could not move memory");
+    }
   }
   async function reviewAmendment(id: string, status: "approved" | "rejected") {
     const r = await fetch(`/api/amendments/${id}/review`, {
@@ -884,6 +1129,21 @@ export default function App() {
                         placeholder="Write the context. Preserve important nuance and uncertainty."
                       />
                     </label>
+                    <TypeSelect
+                      templates={templates}
+                      value={captureType}
+                      onChange={(next) => {
+                        setCaptureType(next);
+                        setCaptureFields((current) => fitFields(templates, next, current));
+                      }}
+                    />
+                    {templateFor(templates, captureType) && (
+                      <TemplateFieldsEditor
+                        template={templateFor(templates, captureType)!}
+                        value={captureFields}
+                        onChange={setCaptureFields}
+                      />
+                    )}
                     <label className="form-field">
                       TAGS <span className="field-hint">Comma separated</span>
                       <input
@@ -1017,9 +1277,39 @@ export default function App() {
                                 }
                               />
                             </label>
-                            <small>
-                              {m.type} · {Math.round((m.confidence ?? 0) * 100)}% confidence
-                            </small>
+                            <TypeSelect
+                              templates={templates}
+                              value={m.type}
+                              onChange={(next) =>
+                                setExtraction((current: any) => ({
+                                  ...current,
+                                  candidates: current.candidates.map((candidate: any) =>
+                                    candidate.sourceIndex === m.sourceIndex
+                                      ? {
+                                          ...candidate,
+                                          type: next,
+                                          fields: fitFields(templates, next, candidate.fields),
+                                        }
+                                      : candidate,
+                                  ),
+                                }))
+                              }
+                            />
+                            {templateFor(templates, m.type) && (
+                              <TemplateFieldsEditor
+                                template={templateFor(templates, m.type)!}
+                                value={m.fields ?? {}}
+                                onChange={(fields) =>
+                                  setExtraction((current: any) => ({
+                                    ...current,
+                                    candidates: current.candidates.map((candidate: any) =>
+                                      candidate.sourceIndex === m.sourceIndex ? { ...candidate, fields } : candidate,
+                                    ),
+                                  }))
+                                }
+                              />
+                            )}
+                            <small>{Math.round((m.confidence ?? 0) * 100)}% confidence</small>
                           </div>
                         </article>
                       ))}
@@ -1094,10 +1384,65 @@ export default function App() {
                     </option>
                   ))}
                 </select>
-                <button className="button-secondary" onClick={() => setFocusId(null)}>
+                <div className="segmented-tabs graph-group-toggle" role="group" aria-label="Group graph by">
+                  <button
+                    className={byTopic ? "active" : ""}
+                    onClick={() => setGroupBy("topic")}
+                    disabled={!topics.length}
+                  >
+                    Topics
+                  </button>
+                  <button className={!byTopic ? "active" : ""} onClick={() => setGroupBy("type")}>
+                    Types
+                  </button>
+                </div>
+                <button className="button-secondary" disabled={topicBusy} onClick={() => void rebuildTopics()}>
+                  {topicBusy ? "Grouping…" : topics.length ? "↻ Rebuild topics" : "✧ Build topics"}
+                </button>
+                <button
+                  className="button-secondary"
+                  onClick={() => {
+                    setFocusId(null);
+                    setFocusTopic(null);
+                  }}
+                >
                   Clear selection
                 </button>
               </div>
+              {!topics.length && (
+                <div className="topic-callout">
+                  <b>Group memories into topics.</b> Nexus can cluster your memories into themes like “Health” or “House
+                  move” and draw each one as an area on the map. Choose <i>Build topics</i> to start.
+                </div>
+              )}
+              {byTopic && (
+                <div className="graph-legend topic-legend">
+                  {topics.map((t) => (
+                    <button
+                      key={t.id}
+                      className={focusTopic === t.id ? "selected" : ""}
+                      onClick={() => {
+                        setFocusId(null);
+                        setFocusTopic(focusTopic === t.id ? null : t.id);
+                      }}
+                      title={t.description ?? t.keywords.join(", ")}
+                    >
+                      <i style={{ background: t.color }} />
+                      {t.name} <span className="legend-count">{t.memoryCount}</span>
+                    </button>
+                  ))}
+                  {unassignedCount > 0 && (
+                    <button
+                      className={focusTopic === UNASSIGNED ? "selected" : ""}
+                      onClick={() => setFocusTopic(focusTopic === UNASSIGNED ? null : UNASSIGNED)}
+                      title="Memories added since topics were last built"
+                    >
+                      <i className="legend-unassigned" />
+                      Not in a topic <span className="legend-count">{unassignedCount}</span>
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="graph-legend">
                 {graphTypes.map((t) => (
                   <button
@@ -1113,18 +1458,30 @@ export default function App() {
               <div className="graph-workspace">
                 <div className="graph-canvas">
                   <ReactFlow
+                    // Remount when the layout changes so fitView frames the new arrangement.
+                    key={byTopic ? `topics:${topics.map((t) => t.id).join(",")}` : "types"}
                     nodes={nodes}
                     edges={edges}
+                    nodeTypes={nodeTypes}
                     fitView
                     fitViewOptions={{ padding: 0.18, minZoom: 0.05, maxZoom: 1.4 }}
                     minZoom={0.05}
                     maxZoom={2.2}
                     onNodeClick={(_, node) => {
+                      if (node.type === "topicArea") {
+                        const id = node.id.slice(areaId("").length);
+                        setFocusId(null);
+                        setFocusTopic(focusTopic === id ? null : id);
+                        return;
+                      }
                       setFocusId(node.id);
                       const m = memories.find((x) => x.id === node.id);
                       if (m) setSelected(m);
                     }}
-                    onPaneClick={() => setFocusId(null)}
+                    onPaneClick={() => {
+                      setFocusId(null);
+                      setFocusTopic(null);
+                    }}
                     onEdgeClick={(_, edge) => {
                       const item = graph.edges.find((e) => e.id === edge.id);
                       if (item) {
@@ -1135,17 +1492,42 @@ export default function App() {
                   >
                     <Background color="#243b4e" gap={26} size={1} />
                     <Controls />
-                    <MiniMap nodeColor={(n) => typeColor(String(n.data.type ?? "fact"))} maskColor="#07111dcc" />
+                    <MiniMap
+                      nodeColor={(n) =>
+                        n.type === "topicArea" ? `${String(n.data.color)}33` : typeColor(String(n.data.type ?? "fact"))
+                      }
+                      maskColor="#07111dcc"
+                    />
                   </ReactFlow>
                 </div>
                 <aside className="graph-inspector">
                   <span className="eyebrow">GRAPH INSPECTOR</span>
-                  <h3>{focusId ? graph.nodes.find((n) => n.id === focusId)?.title : "Explore a memory"}</h3>
+                  <h3>
+                    {focusId
+                      ? graph.nodes.find((n) => n.id === focusId)?.title
+                      : focusTopic
+                        ? (topicById.get(focusTopic)?.name ?? "Not in a topic yet")
+                        : "Explore a memory"}
+                  </h3>
                   <p>
                     {focusId
                       ? `${visibleGraphNodes.filter((n) => n.id !== focusId && connectedNodeIds.has(n.id)).length} visible connected memories highlighted. Select another node to explore its connections.`
-                      : "Choose a node to highlight every directly connected memory and relationship."}
+                      : focusTopic
+                        ? (topicById.get(focusTopic)?.description ??
+                          `${topicMemberIds.size} memories in this area. Select one to see its connections.`)
+                        : byTopic
+                          ? "Choose a topic area or legend entry to spotlight it, or a memory to highlight its connections."
+                          : "Choose a node to highlight every directly connected memory and relationship."}
                   </p>
+                  {!focusId && focusTopic && (topicById.get(focusTopic)?.keywords.length ?? 0) > 0 && (
+                    <div className="tag-row">
+                      {topicById.get(focusTopic)!.keywords.map((k) => (
+                        <span className="tag" key={k}>
+                          {k}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {focusId && (
                     <button
                       className="button-secondary full-button"
@@ -1163,6 +1545,107 @@ export default function App() {
                   <span className="muted-copy">Suggested links are not confirmed until approved.</span>
                 </aside>
               </div>
+              {topics.length > 0 && (
+                <section className="surface-card topics-card">
+                  <div className="section-heading">
+                    <div>
+                      <span className="eyebrow">TOPIC MAP</span>
+                      <h3>Topics</h3>
+                    </div>
+                    <span className="review-badge">
+                      {topics.length} topics · grouped by {topics[0]?.method === "embeddings" ? "meaning" : "keywords"}
+                    </span>
+                  </div>
+                  <p className="muted-copy">
+                    Rename a topic to keep its name, or move a memory from its detail panel to pin it in place. Both
+                    survive a rebuild.
+                    {unassignedCount > 0 &&
+                      ` ${unassignedCount} ${unassignedCount === 1 ? "memory isn't" : "memories aren't"} in a topic yet. Rebuild to place ${unassignedCount === 1 ? "it" : "them"}.`}
+                  </p>
+                  <div className="topic-list">
+                    {topics.map((t) => (
+                      <div className="topic-row" key={t.id}>
+                        <i style={{ background: t.color }} />
+                        {renamingTopic?.id === t.id ? (
+                          <form
+                            className="topic-rename"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (renamingTopic.name.trim()) void renameTopic(t.id, renamingTopic.name.trim());
+                            }}
+                          >
+                            <input
+                              autoFocus
+                              maxLength={60}
+                              value={renamingTopic.name}
+                              aria-label="Topic name"
+                              onChange={(e) => setRenamingTopic({ id: t.id, name: e.target.value })}
+                              onKeyDown={(e) => e.key === "Escape" && setRenamingTopic(null)}
+                            />
+                            <button className="button-primary" disabled={!renamingTopic.name.trim()}>
+                              Save
+                            </button>
+                            <button type="button" className="button-quiet" onClick={() => setRenamingTopic(null)}>
+                              Cancel
+                            </button>
+                          </form>
+                        ) : (
+                          <button
+                            className="topic-name"
+                            onClick={() => {
+                              setFocusId(null);
+                              setFocusTopic(t.id);
+                            }}
+                          >
+                            <b>{t.name}</b>
+                            <small>
+                              {t.memoryCount} {t.memoryCount === 1 ? "memory" : "memories"}
+                              {t.keywords.length ? ` · ${t.keywords.slice(0, 4).join(", ")}` : ""}
+                            </small>
+                          </button>
+                        )}
+                        {renamingTopic?.id !== t.id && (
+                          <div className="topic-actions">
+                            <button
+                              className="button-quiet"
+                              onClick={() => setRenamingTopic({ id: t.id, name: t.name })}
+                            >
+                              Rename
+                            </button>
+                            <button
+                              className="button-quiet"
+                              onClick={() => {
+                                if (window.confirm(`Remove the topic “${t.name}”? Its memories are kept.`))
+                                  void deleteTopic(t.id);
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  <form
+                    className="topic-create"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void createTopic();
+                    }}
+                  >
+                    <input
+                      value={newTopicName}
+                      maxLength={60}
+                      onChange={(e) => setNewTopicName(e.target.value)}
+                      placeholder="New topic name…"
+                      aria-label="New topic name"
+                    />
+                    <button className="button-secondary" disabled={!newTopicName.trim()}>
+                      Add topic
+                    </button>
+                  </form>
+                </section>
+              )}
               <section className="surface-card suggestions-card">
                 <div className="section-heading">
                   <div>
@@ -1474,6 +1957,9 @@ export default function App() {
         onMerge={mergeMemories}
         onShare={shareMemory}
         onRestore={restoreMemory}
+        templates={templates}
+        topics={topics}
+        onMoveTopic={moveMemoryTopic}
       />
       <CommandBar
         open={commandOpen}

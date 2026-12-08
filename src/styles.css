@@ -2444,3 +2444,222 @@ select:focus-visible {
     margin-left: auto;
   }
 }
+
+/* ---------- Topic map ---------- */
+.graph-group-toggle button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.topic-callout {
+  padding: 12px 15px;
+  border: 1px dashed #2f5266;
+  border-radius: 11px;
+  background: #0d1e2c;
+  color: #9fb6c5;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.topic-callout b {
+  color: #cfe7ee;
+}
+.graph-legend .legend-count {
+  color: #64808f;
+}
+.graph-legend i.legend-unassigned {
+  border: 1px dashed #8ba1b5;
+  background: transparent;
+}
+.topic-area-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 16px 22px 0;
+  pointer-events: none;
+}
+.topic-area-label b {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+}
+.topic-area-label span {
+  padding: 1px 8px;
+  border: 1px solid currentColor;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+.topic-area-label small {
+  flex-basis: 100%;
+  color: #7f97a7;
+  font-size: 11px;
+}
+.react-flow__node-topicArea {
+  cursor: pointer;
+}
+.topics-card {
+  padding: 22px;
+}
+.topics-card .muted-copy {
+  display: block;
+  margin: 6px 0 14px;
+  line-height: 1.6;
+}
+.topic-list {
+  display: grid;
+  gap: 6px;
+}
+.topic-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid #1f3547;
+  border-radius: 10px;
+  background: #0d1b28;
+}
+.topic-row > i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.topic-name {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #dbe9f0;
+  text-align: left;
+}
+.topic-name b {
+  font-size: 12px;
+}
+.topic-name small {
+  overflow: hidden;
+  color: #7891a2;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.topic-actions {
+  display: flex;
+  gap: 2px;
+}
+.topic-actions .button-quiet {
+  min-height: 30px;
+  padding: 0 10px;
+}
+.topic-rename,
+.topic-create {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+}
+.topic-create {
+  margin-top: 12px;
+}
+.topic-rename input,
+.topic-create input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid #294256;
+  border-radius: 8px;
+  background: #0b1926;
+  color: #e6f0f5;
+  font: 11px Manrope;
+}
+.topic-rename .button-primary,
+.topic-rename .button-quiet,
+.topic-create .button-secondary {
+  min-height: 34px;
+}
+.drawer-topic {
+  display: grid;
+  gap: 6px;
+  margin: -8px 0 20px;
+}
+.drawer-topic small {
+  color: #7891a2;
+  font-size: 10px;
+}
+
+/* ---------- Memory templates ---------- */
+.form-field select {
+  width: 100%;
+  height: 40px;
+  padding: 0 11px;
+  border: 1px solid #294256;
+  border-radius: 9px;
+  background: #0b1926;
+  color: #e6f0f5;
+  font: 11px Manrope;
+  letter-spacing: 0;
+}
+.template-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid #23405a;
+  border-radius: 12px;
+  background: #0c1a28;
+}
+.template-fields legend {
+  padding: 0 6px;
+  color: #a5e8ed;
+  font:
+    9px "DM Mono",
+    monospace;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.template-fields .form-field:has(textarea) {
+  grid-column: 1 / -1;
+}
+.template-view {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 18px 0 0;
+  padding: 14px 16px;
+  border: 1px solid #1f3547;
+  border-radius: 12px;
+  background: #0c1a28;
+}
+.template-view > div.is-list {
+  grid-column: 1 / -1;
+}
+.template-view dt {
+  margin-bottom: 3px;
+  color: #7891a2;
+  font:
+    9px "DM Mono",
+    monospace;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.template-view dd {
+  margin: 0;
+  color: #dbe9f0;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.template-view ul {
+  margin: 0;
+  padding-left: 17px;
+}
+.candidate-editor {
+  display: grid;
+  flex: 1;
+  gap: 12px;
+  min-width: 0;
+}

@@ -57,24 +57,58 @@ CREATE INDEX IF NOT EXISTS relationships_target_idx ON relationships(target_id);
 CREATE INDEX IF NOT EXISTS memory_versions_memory_idx ON memory_versions(memory_id,version DESC);
 CREATE INDEX IF NOT EXISTS memory_amendments_memory_idx ON memory_amendments(memory_id,status,created_at DESC);
 CREATE INDEX IF NOT EXISTS memory_conflicts_memory_idx ON memory_conflicts(memory_id,status);
-CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(title,content,tags_json,content='memories',content_rowid='rowid');
-CREATE TRIGGER IF NOT EXISTS memories_fts_insert AFTER INSERT ON memories BEGIN
- INSERT INTO memories_fts(rowid,title,content,tags_json) VALUES(new.rowid,new.title,new.content,new.tags_json);
-END;
-CREATE TRIGGER IF NOT EXISTS memories_fts_delete AFTER DELETE ON memories BEGIN
- INSERT INTO memories_fts(memories_fts,rowid,title,content,tags_json) VALUES('delete',old.rowid,old.title,old.content,old.tags_json);
-END;
-CREATE TRIGGER IF NOT EXISTS memories_fts_update AFTER UPDATE OF title,content,tags_json ON memories BEGIN
- INSERT INTO memories_fts(memories_fts,rowid,title,content,tags_json) VALUES('delete',old.rowid,old.title,old.content,old.tags_json);
- INSERT INTO memories_fts(rowid,title,content,tags_json) VALUES(new.rowid,new.title,new.content,new.tags_json);
-END;
-INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
+
 `);
 try {
   db.exec("ALTER TABLE memory_versions ADD COLUMN changes_json TEXT NOT NULL DEFAULT '{}'");
 } catch {
   /* already migrated */
 }
+// Structured template fields (see server/templates.ts).
+if (!(db.prepare("PRAGMA table_info(memories)").all() as { name: string }[]).some((c) => c.name === "fields_json"))
+  db.exec("ALTER TABLE memories ADD COLUMN fields_json TEXT NOT NULL DEFAULT '{}'");
+
+// Full-text index over title, content, tags and template fields. Older databases have an index
+// without fields_json; drop and recreate it (it is rebuilt from the memories table below).
+const ftsColumns = (db.prepare("PRAGMA table_info(memories_fts)").all() as { name: string }[]).map((c) => c.name);
+if (ftsColumns.length && !ftsColumns.includes("fields_json")) {
+  db.exec(`
+DROP TRIGGER IF EXISTS memories_fts_insert;
+DROP TRIGGER IF EXISTS memories_fts_delete;
+DROP TRIGGER IF EXISTS memories_fts_update;
+DROP TABLE memories_fts;
+`);
+}
+db.exec(`
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(title,content,tags_json,fields_json,content='memories',content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS memories_fts_insert AFTER INSERT ON memories BEGIN
+ INSERT INTO memories_fts(rowid,title,content,tags_json,fields_json) VALUES(new.rowid,new.title,new.content,new.tags_json,new.fields_json);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_fts_delete AFTER DELETE ON memories BEGIN
+ INSERT INTO memories_fts(memories_fts,rowid,title,content,tags_json,fields_json) VALUES('delete',old.rowid,old.title,old.content,old.tags_json,old.fields_json);
+END;
+CREATE TRIGGER IF NOT EXISTS memories_fts_update AFTER UPDATE OF title,content,tags_json,fields_json ON memories BEGIN
+ INSERT INTO memories_fts(memories_fts,rowid,title,content,tags_json,fields_json) VALUES('delete',old.rowid,old.title,old.content,old.tags_json,old.fields_json);
+ INSERT INTO memories_fts(rowid,title,content,tags_json,fields_json) VALUES(new.rowid,new.title,new.content,new.tags_json,new.fields_json);
+END;
+INSERT INTO memories_fts(memories_fts) VALUES('rebuild');
+`);
+
+// Topic maps: each active memory belongs to at most one topic. Pinned assignments were set by
+// the owner and survive a rebuild; the rest are recomputed by clustering (see server/topics.ts).
+db.exec(`
+CREATE TABLE IF NOT EXISTS topics (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, color TEXT NOT NULL,
+ keywords_json TEXT NOT NULL DEFAULT '[]', name_locked INTEGER NOT NULL DEFAULT 0,
+ method TEXT NOT NULL DEFAULT 'manual', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_topics (
+ memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+ topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+ score REAL, pinned INTEGER NOT NULL DEFAULT 0, assigned_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS memory_topics_topic_idx ON memory_topics(topic_id);
+`);
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS entities (

@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
-import type { Graph, Memory } from "../types";
+import type { Graph, Memory, MemoryFields, MemoryTemplate, Topic } from "../types";
 import { typeColor } from "../types";
+import {
+  TemplateFieldsEditor,
+  TemplateFieldsView,
+  TypeSelect,
+  compactFields,
+  fitFields,
+  templateFor,
+} from "./TemplateFields";
+export type MemoryEdit = { title: string; content: string; type: string; fields: MemoryFields };
 export default function MemoryDrawer({
   memory,
   memories,
@@ -14,12 +23,18 @@ export default function MemoryDrawer({
   onMerge,
   onShare,
   onRestore,
+  templates,
+  topics,
+  onMoveTopic,
 }: {
+  templates: MemoryTemplate[];
+  topics: Topic[];
+  onMoveTopic: (memoryId: string, topicId: string | null) => Promise<void>;
   memory: Memory | null;
   memories: Memory[];
   graph: Graph;
   onClose: () => void;
-  onSave: (id: string, title: string, content: string) => Promise<void>;
+  onSave: (id: string, edit: MemoryEdit) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onConnect: (sourceId: string, targetId: string, label: string) => Promise<void>;
   onReviewAmendment: (id: string, status: "approved" | "rejected") => Promise<void>;
@@ -30,7 +45,9 @@ export default function MemoryDrawer({
 }) {
   const [editing, setEditing] = useState(false),
     [title, setTitle] = useState(""),
-    [content, setContent] = useState("");
+    [content, setContent] = useState(""),
+    [type, setType] = useState("memory"),
+    [fields, setFields] = useState<MemoryFields>({});
   const [search, setSearch] = useState(""),
     [target, setTarget] = useState<Memory | null>(null),
     [label, setLabel] = useState("related to"),
@@ -66,6 +83,8 @@ export default function MemoryDrawer({
     setEditing(false);
     setTitle(memory?.title ?? "");
     setContent(memory?.content ?? "");
+    setType(memory?.type ?? "memory");
+    setFields(memory?.fields ?? {});
     setSearch("");
     setTarget(null);
     setLabel("related to");
@@ -79,6 +98,8 @@ export default function MemoryDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [memory, onClose]);
   if (!memory) return null;
+  const editTemplate = templateFor(templates, type),
+    viewTemplate = templateFor(templates, memory.type);
   const existing = new Set(
     graph.edges.flatMap((e) => [[e.source, e.target].join(":"), [e.target, e.source].join(":")]),
   );
@@ -116,8 +137,17 @@ export default function MemoryDrawer({
             </label>
             <label className="form-field">
               CONTENT
-              <textarea rows={12} value={content} onChange={(e) => setContent(e.target.value)} />
+              <textarea rows={8} value={content} onChange={(e) => setContent(e.target.value)} />
             </label>
+            <TypeSelect
+              templates={templates}
+              value={type}
+              onChange={(next) => {
+                setType(next);
+                setFields((current) => fitFields(templates, next, current));
+              }}
+            />
+            {editTemplate && <TemplateFieldsEditor template={editTemplate} value={fields} onChange={setFields} />}
             <div className="drawer-actions">
               <button
                 className="button-primary"
@@ -125,7 +155,7 @@ export default function MemoryDrawer({
                 onClick={async () => {
                   setSaving(true);
                   try {
-                    await onSave(memory.id, title, content);
+                    await onSave(memory.id, { title, content, type, fields: compactFields(fields) });
                     setEditing(false);
                   } finally {
                     setSaving(false);
@@ -146,6 +176,7 @@ export default function MemoryDrawer({
             </div>
             <h2>{memory.title}</h2>
             <p className="drawer-body">{memory.content}</p>
+            {viewTemplate && <TemplateFieldsView template={viewTemplate} value={memory.fields} />}
             <div className="tag-row">
               {memory.tags.map((t) => (
                 <span className="tag" key={t}>
@@ -167,6 +198,28 @@ export default function MemoryDrawer({
                 <b>{memory.updatedAt ? new Date(memory.updatedAt).toLocaleString() : "Unknown"}</b>
               </div>
             </div>
+            {memory.status === "active" && (
+              <div className="drawer-topic">
+                <label className="form-field">
+                  TOPIC
+                  <select
+                    value={memory.topicId ?? ""}
+                    disabled={!topics.length}
+                    onChange={(e) => void onMoveTopic(memory.id, e.target.value || null)}
+                  >
+                    <option value="">
+                      {topics.length ? "No topic" : "No topics yet: build them in Knowledge Graph"}
+                    </option>
+                    {topics.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {memory.topicPinned && <small>You placed this memory here, so rebuilding topics won't move it.</small>}
+              </div>
+            )}
             <section className="connect-section">
               <span className="eyebrow">EXPLORE CONNECTIONS</span>
               <div className="connect-search">

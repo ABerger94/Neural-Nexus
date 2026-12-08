@@ -11,8 +11,40 @@ export type Memory = {
   createdAt?: string;
   confidence?: number | null;
   metadata?: Record<string, unknown>;
+  fields?: MemoryFields;
+  topicId?: string | null;
+  topicPinned?: boolean;
 };
-export type GraphNode = { id: string; title: string; type: string; source: string; status?: string };
+export type FieldValue = string | string[];
+export type MemoryFields = Record<string, FieldValue>;
+export type TemplateField = {
+  key: string;
+  label: string;
+  kind: "text" | "list" | "date" | "choice";
+  hint?: string;
+  options?: string[];
+};
+export type MemoryTemplate = { type: string; label: string; description: string; fields: TemplateField[] };
+export type Topic = {
+  id: string;
+  name: string;
+  description: string | null;
+  color: string;
+  keywords: string[];
+  nameLocked: boolean;
+  method: string;
+  memoryCount: number;
+  pinnedCount: number;
+  updatedAt: string;
+};
+export type GraphNode = {
+  id: string;
+  title: string;
+  type: string;
+  source: string;
+  status?: string;
+  topicId?: string | null;
+};
 export type GraphEdge = {
   id: string;
   source: string;
@@ -41,5 +73,6 @@ export const TYPE_COLORS: Record<string, string> = {
   outcome: "#91a9e8",
   observation: "#b0bac9",
   correction: "#e59e9e",
+  recipe: "#d4b483",
 };
 export const typeColor = (type: string) => TYPE_COLORS[type?.toLowerCase()] ?? "#8ba1b5";

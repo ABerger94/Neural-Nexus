@@ -19,7 +19,10 @@
 - [ ] Typed entity-to-entity relationship discovery and review
 - [ ] Contradiction detection with evidence and owner review
 - [ ] Temporal memory model and time-aware retrieval
-- [ ] Graph clusters and entity-centric graph visualization
+- [x] Topic maps: memories clustered into named themes and drawn as areas on the graph
+- [x] Structured memory templates (person, decision, recipe, project) filled by extraction
+- [ ] Entity-centric graph visualization
+- [ ] Assign new memories to the nearest topic automatically instead of waiting for a rebuild
 
 ## Milestone 3 — Agent Memory Platform
 
