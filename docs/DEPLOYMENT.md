@@ -41,19 +41,19 @@ Use a unique, randomly generated token for Meta Muse. Rotate it if it is exposed
 
 The current route implementation in `server/routes/workspace.ts` exposes these agent endpoints:
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/v1/health` | Authenticated health check |
-| POST | `/api/v1/memories` | Create or upsert one memory |
-| POST | `/api/v1/memories/batch` | Batch memory capture |
-| GET | `/api/v1/memories/:id` | Fetch a memory |
-| PATCH | `/api/v1/memories/:id` | Update a memory |
-| DELETE | `/api/v1/memories/:id` | Delete a memory |
-| POST | `/api/v1/search` | Text search |
-| POST | `/api/v1/recall` | Semantic recall when embeddings are configured, lexical fallback otherwise |
-| POST | `/api/v1/recall/answer` | Answer from retrieved memory context |
-| POST | `/api/v1/relationships` | Create a suggested relationship |
-| GET | `/api/v1/agents` | Agent memory activity |
+| Method | Path                     | Purpose                                                                    |
+| ------ | ------------------------ | -------------------------------------------------------------------------- |
+| GET    | `/api/v1/health`         | Authenticated health check                                                 |
+| POST   | `/api/v1/memories`       | Create or upsert one memory                                                |
+| POST   | `/api/v1/memories/batch` | Batch memory capture                                                       |
+| GET    | `/api/v1/memories/:id`   | Fetch a memory                                                             |
+| PATCH  | `/api/v1/memories/:id`   | Update a memory                                                            |
+| DELETE | `/api/v1/memories/:id`   | Delete a memory                                                            |
+| POST   | `/api/v1/search`         | Text search                                                                |
+| POST   | `/api/v1/recall`         | Semantic recall when embeddings are configured, lexical fallback otherwise |
+| POST   | `/api/v1/recall/answer`  | Answer from retrieved memory context                                       |
+| POST   | `/api/v1/relationships`  | Create a suggested relationship                                            |
+| GET    | `/api/v1/agents`         | Agent memory activity                                                      |
 
 The API contract should be treated as versioned. Avoid breaking these paths once Meta Muse is connected. Add request/response examples and contract tests before declaring the integration ready.
 

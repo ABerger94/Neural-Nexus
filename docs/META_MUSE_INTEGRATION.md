@@ -5,9 +5,11 @@ The Meta Muse agent source repository/runtime has not yet been identified in the
 ## Configure Neural Nexus
 
 Add a dedicated key to `.env` (never commit the real secret):
+
 ```env
 AGENT_API_KEYS={"meta-muse":"<unique random secret, 32+ characters>"}
 ```
+
 Restart the API. Base URL defaults to `http://127.0.0.1:4317/api/v1`. For a different machine, keep the API behind a private VPN and HTTPS reverse proxy; do not expose it directly to the public internet.
 
 ## Python client
